@@ -14,7 +14,6 @@ import (
 
 type config struct {
 	GroupName string `env:"GROUP_NAME" envDefault:"acme.opentelekomcloud.com"`
-	Debug     bool   `env:"OS_DEBUG" envDefault:"false"`
 }
 
 const (
@@ -31,8 +30,7 @@ var (
 func init() {
 	err := env.Parse(&cfg)
 	if err != nil {
-		//msg := fmt.Sprintf("parsing env variables failed. %s", err.Error())
-		//klog.Errorf(msg)
+		klog.ErrorS(err, "parsing environment variables failed")
 		klog.FlushAndExit(klog.ExitFlushTimeout, exitCodeConfigurationError)
 	}
 }

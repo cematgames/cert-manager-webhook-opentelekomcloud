@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	authURL          string = "https://iam.%s.otc.t-systems.com:443/v3"
 	txtRecordSetType string = "TXT"
 )
 
@@ -27,9 +26,14 @@ func (s *OpenTelekomCloudDNSProviderSolver) setOpenTelekomCloudDNSServiceClient(
 		return nil
 	}
 
-	config, err := loadConfig(ch.Config)
+	config, err := ParseConfig(ch.Config)
 	if err != nil {
-		return errors.Wrap(err, "loading challenge-request config failed")
+		return err
+	}
+
+	iamEndpoint, err := identityEndpoint(config.Region)
+	if err != nil {
+		return err
 	}
 
 	klog.V(verbosity).Info("loaded challenge request config")
@@ -50,7 +54,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) setOpenTelekomCloudDNSServiceClient(
 	}
 
 	authOpts := golangsdk.AKSKAuthOptions{
-		IdentityEndpoint: fmt.Sprintf(authURL, config.Region),
+		IdentityEndpoint: iamEndpoint,
 		AccessKey:        secret.AccessKey,
 		SecretKey:        secret.SecretKey,
 	}

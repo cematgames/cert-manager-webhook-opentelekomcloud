@@ -16,6 +16,12 @@ This automation is crucial for securing web applications and services deployed o
 
 ## Installation
 
+> [!WARNING]
+> This fork does not publish its image or chart yet: the registry (GHCR, a private GitLab registry, …) is still
+> open. The `helm repo add` URLs below are placeholders. Until then, build and push with
+> `make docker-push helm-push REGISTRY=<host> REGISTRY_NAMESPACE=<namespace>` and set `image.registry` /
+> `image.repository` in your values.
+
 This webhook is installed exclusively via [Helm](https://helm.sh/). 
 
 > [!NOTE]
@@ -29,7 +35,7 @@ This webhook is installed exclusively via [Helm](https://helm.sh/).
 Configure the Chart by setting the following parameters:
 
 - `groupName`: sets environment variable `GROUP_NAME`, defaults to `acme.opentelekomcloud.com`
-- `debug`: sets environment variable `OS_DEBUG`, defaults to `false`. When `true`, raises `klog` verbosity to `4`. It must be **boolean**
+- `debug`: defaults to `false`. When `true`, adds `--v=4` to raise `klog` verbosity. It must be **boolean**
 - `credentialsSecretRef`: a reference to the Kubernetes `Secret` that will hold the OTC access & secret keys, defaults to `cert-manager-webhook-opentelekomcloud-creds`
 - `opentelekomcloud.accessKey`: the access key in plain text, **not required**
 - `opentelekomcloud.secretKey`: the secret key in plain text, **not required**
@@ -145,10 +151,12 @@ spec:
 
 - `groupName` can be set in the respective chart parameter, otherwise defaults to `acme.opentelekomcloud.com`
 - `solverName` should be `opentelekomcloud`, it is **not configurable**
-- `region`, although configurable and required, it can only be set to `eu-de`
+- `region`, optional, defaults to `eu-de`. Supported values: `eu-de`, `eu-nl`. Any other value is rejected
 - `projectName`, optional, the OTC project name to scope the credentials against. **Leave it out of the `config` stanza
   if you don't need it**, it is only serialized when it has a value
-- `accessKeySecretRef` and `secretKeySecretRef` can be set in chart parameter `credentialsSecretRef`, if not defaults to `cert-manager-webhook-opentelekomcloud-creds`
+- `accessKeySecretRef` and `secretKeySecretRef`, required, each with a non-empty `name` and `key`. The Secret name should match
+  chart parameter `credentialsSecretRef` (default `cert-manager-webhook-opentelekomcloud-creds`)
+- Unknown fields in `config` are rejected, so a typo fails the challenge with a clear error instead of being ignored
 
 Deploy the manifest above with `kubectl`.
 
@@ -256,7 +264,6 @@ which can be found in [main.go](main.go):
 ```go
 type config struct {
 	GroupName string `env:"GROUP_NAME" envDefault:"acme.opentelekomcloud.com"`
-	Debug     bool   `env:"OS_DEBUG" envDefault:"false"`
 }
 ```
 
@@ -268,13 +275,13 @@ Consequently, you might need to change the chart template values so they acknowl
 #### DNS Solver Configuration
 
 If you need to extend the configuration of the solver, extending its API Specs, you should extend struct `OpenTelekomCloudDNSProviderConfig`
-which can be found in [config.go](pkg%2Fdns%2Fconfig.go):
+which can be found in [config.go](pkg%2Fdns%2Fconfig.go), and add its validation to `validate()`:
 
 ```go
 type OpenTelekomCloudDNSProviderConfig struct {
 	// These fields will be set by users in the
-	// `issuer.spec.acme.dns01.providers.webhook.config` field.
-	Region             string                    `json:"region"`
+	// `issuer.spec.acme.solvers[].dns01.webhook.config` field.
+	Region             string                    `json:"region,omitempty"`
 	ProjectName        string                    `json:"projectName,omitempty"`
 	AccessKeySecretRef *corev1.SecretKeySelector `json:"accessKeySecretRef,omitempty"`
 	SecretKeySecretRef *corev1.SecretKeySelector `json:"secretKeySecretRef,omitempty"`

@@ -1,7 +1,16 @@
 GO ?= go
 
-IMAGE_NAME ?= ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud
-IMAGE_TAG  ?= v0.3.2
+# Where the image and the chart are published. Decision D3 is still open (GHCR, a private GitLab registry, …).
+# Any OCI registry works. Examples:
+#   make docker-push helm-push REGISTRY=ghcr.io REGISTRY_NAMESPACE=cematgames
+#   make docker-push helm-push REGISTRY=registry.gitlab.com REGISTRY_NAMESPACE=<group>/<project>
+REGISTRY           ?= ghcr.io
+REGISTRY_NAMESPACE ?= cematgames
+IMAGE_REPOSITORY   ?= $(REGISTRY_NAMESPACE)/cert-manager-webhook-opentelekomcloud
+IMAGE_NAME         ?= $(REGISTRY)/$(IMAGE_REPOSITORY)
+IMAGE_TAG          ?= v0.3.2
+CHART_REGISTRY     ?= oci://$(REGISTRY)/$(REGISTRY_NAMESPACE)/charts
+CHART_VERSION      := $(shell awk '/^version:/ {print $$2}' charts/cert-manager-webhook-opentelekomcloud/Chart.yaml)
 
 CHART_DIR    := charts/cert-manager-webhook-opentelekomcloud
 RELEASE_NAME ?= test
@@ -65,9 +74,18 @@ rendered-manifest.yaml: $(OUT)/rendered-manifest.yaml ## Render the chart to _ou
 $(OUT)/rendered-manifest.yaml: $(shell find $(CHART_DIR)) | $(OUT)
 	helm template $(RELEASE_NAME) \
 		--namespace cert-manager \
-		--set image.repository=$(IMAGE_NAME) \
+		--set image.registry=$(REGISTRY) \
+		--set image.repository=$(IMAGE_REPOSITORY) \
 		--set image.tag=$(IMAGE_TAG) \
 		$(CHART_DIR) > $@
+
+.PHONY: helm-package
+helm-package: | $(OUT) ## Package the chart into _out/
+	helm package $(CHART_DIR) --destination $(OUT)
+
+.PHONY: helm-push
+helm-push: helm-package ## Push the chart to CHART_REGISTRY (run `helm registry login` first)
+	helm push $(OUT)/$(notdir $(CHART_DIR))-$(CHART_VERSION).tgz $(CHART_REGISTRY)
 
 ##@ Container
 

@@ -15,7 +15,10 @@ certManager:
   serviceAccountName: cert-manager
 
 image:
-  repository: ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud
+  # Registry host. Leave empty to put the full image reference in `repository`.
+  # Where the image is published is not decided yet (D3), e.g. ghcr.io or registry.gitlab.com.
+  registry: ghcr.io
+  repository: cematgames/cert-manager-webhook-opentelekomcloud
   tag: v0.3.2
   pullPolicy: IfNotPresent
 
