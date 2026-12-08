@@ -25,6 +25,9 @@ const (
 
 var (
 	cfg config
+
+	// version is set at build time with -ldflags "-X main.version=…".
+	version = "dev"
 )
 
 func init() {
@@ -36,6 +39,8 @@ func init() {
 }
 
 func main() {
+	klog.InfoS("starting cert-manager-webhook-opentelekomcloud", "version", version, "groupName", cfg.GroupName)
+
 	// This will register our custom DNS provider with the webhook serving
 	// library, making it available as an API under the provided GroupName.
 	// You can register multiple DNS provider implementations with a single

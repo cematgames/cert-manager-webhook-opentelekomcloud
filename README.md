@@ -32,62 +32,34 @@ This webhook is installed exclusively via [Helm](https://helm.sh/).
 
 ### Configuration 
 
-Configure the Chart by setting the following parameters:
+The chart never creates or holds credentials. Deliver the OTC credentials Secret with your own tooling (External
+Secrets, Sealed Secrets, …), then install the chart. The main parameters (see [values.yaml](charts/cert-manager-webhook-opentelekomcloud/values.yaml),
+validated by [values.schema.json](charts/cert-manager-webhook-opentelekomcloud/values.schema.json); unknown keys are rejected):
 
 - `groupName`: sets environment variable `GROUP_NAME`, defaults to `acme.opentelekomcloud.com`
 - `debug`: defaults to `false`. When `true`, adds `--v=4` to raise `klog` verbosity. It must be **boolean**
-- `credentialsSecretRef`: a reference to the Kubernetes `Secret` that will hold the OTC access & secret keys, defaults to `cert-manager-webhook-opentelekomcloud-creds`
-- `opentelekomcloud.accessKey`: the access key in plain text, **not required**
-- `opentelekomcloud.secretKey`: the secret key in plain text, **not required**
+- `secretAccess.namespace` (default `cert-manager`) and `secretAccess.secretNames` (default
+  `[cert-manager-webhook-opentelekomcloud-creds]`, at least one): the webhook may only `get` these Secrets, in this one
+  namespace (a namespaced `Role` with `resourceNames`). For `ClusterIssuers` this is cert-manager's
+  `--cluster-resource-namespace`. `Issuers` in other namespaces are not supported
 - `opentelekomcloud.projectName`: the OTC project name in plain text, **not required**. When set, it is exposed to the
   webhook as environment variable `OS_PROJECT_NAME`; when empty, the variable is **not** added to the deployment
+- `image.registry`, `image.repository`, `image.tag` (defaults to the chart's `appVersion`), `image.digest` (optional)
+- `replicaCount`: keep `1` (OTC DNS has no optimistic locking, see below)
+- `podDisruptionBudget`, `priorityClassName`, `topologySpreadConstraints`, `resources`, `pki.caDuration`,
+  `pki.servingCertificateDuration`
+
+The pod runs as non-root (UID 65532) on a distroless image with a read-only root filesystem and no capabilities. It
+listens on port 8443; the Service keeps port 443.
 
 > [!NOTE]
-> The remaining chart variables are, besides self-explanatory, the same that used already by [cert-manager/webhook-example](https://github.com/cert-manager/webhook-example) 
+> `credentialsSecretRef`, `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey` were removed: credentials no
+> longer pass through Helm values, release history or GitOps repositories. The `app.kubernetes.io/*` selector labels
+> replace the legacy `app`/`release` labels, so a release installed from an older chart cannot be upgraded in place.
 
-### One-step
+### Install
 
-If `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey` are **both set**, the chart will **automatically**:
-
-- create the `credentialsSecretRef` secret
-- encode `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey` in base64
-- populate secret's `data` with the encoded values of `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey`
-
-```bash
-helm repo add cmw-otc https://cematgames.github.io/cert-manager-webhook-opentelekomcloud/
-helm repo update
-
-helm upgrade --install $CHART_RELEASE_NAME cmw-otc/cert-manager-webhook-opentelekomcloud \
-  --set opentelekomcloud.accessKey=$OS_ACCESS_KEY \
-  --set opentelekomcloud.secretKey=$OS_SECRET_KEY \
-  --namespace cert-manager
-```
-
-If additionally `debug` parameter is set to `true`, `--set debug=true`, the helm chart will add to the deployment of the
-container an additional argument to increase logging verbosity:
-
-```yaml
-      containers:
-        - name: {{ .Chart.Name }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args:
-            - --tls-cert-file=/tls/tls.crt
-            - --tls-private-key-file=/tls/tls.key
-            {{- if eq .Values.debug true }}
-            - --v=4
-            {{- end }}
-```
-
-or you can alternatively override the [values.yaml](deploy%2Fcert-manager-webhook-opentelekomcloud%2Fvalues.yaml) and
-set there the parameters.
-
-### Two-steps
-
-If for any reason the **one-step** installation is not fit for your deployment pipeline, you can split the installation 
-in two steps:
-
-First create and deploy a `Secret` manifest, that would match the name of `credentialsSecretRef` value:
+First create the `Secret` with the OTC access and secret keys, named as in `secretAccess.secretNames`:
 
 ```yaml
 apiVersion: v1
@@ -101,9 +73,7 @@ data:
   secretKey: "<SECRET_KEY_in_Base64>"
 ```
 
-Deploy the secret with `kubectl`
-
-and then deploy the webhook:
+Then deploy the webhook:
 
 ```bash
 helm repo add cmw-otc https://cematgames.github.io/cert-manager-webhook-opentelekomcloud/
@@ -154,8 +124,8 @@ spec:
 - `region`, optional, defaults to `eu-de`. Supported values: `eu-de`, `eu-nl`. Any other value is rejected
 - `projectName`, optional, the OTC project name to scope the credentials against. **Leave it out of the `config` stanza
   if you don't need it**, it is only serialized when it has a value
-- `accessKeySecretRef` and `secretKeySecretRef`, required, each with a non-empty `name` and `key`. The Secret name should match
-  chart parameter `credentialsSecretRef` (default `cert-manager-webhook-opentelekomcloud-creds`)
+- `accessKeySecretRef` and `secretKeySecretRef`, required, each with a non-empty `name` and `key`. The Secret must be listed in
+  chart parameter `secretAccess.secretNames` (default `cert-manager-webhook-opentelekomcloud-creds`)
 - `ttl`, optional, the TTL in seconds of the TXT recordsets the webhook creates. Defaults to `300` (OTC's default),
   allowed range `1`–`86400`. A recordset that already exists keeps its TTL
 - Unknown fields in `config` are rejected, so a typo fails the challenge with a clear error instead of being ignored

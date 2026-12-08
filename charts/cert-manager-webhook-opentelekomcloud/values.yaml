@@ -1,69 +1,123 @@
-# The GroupName here is used to identify your company or business unit that
-# created this webhook.
-# For example, this may be "acme.mycompany.com".
-# This name will need to be referenced in each Issuer's `webhook` stanza to
-# inform cert-manager of where to send ChallengePayload resources in order to
-# solve the DNS01 challenge.
-# This group name should be **unique**, hence using your own company's domain
-# here is recommended.
+# The API group under which the webhook serves its solver. Issuers reference it
+# in `spec.acme.solvers[].dns01.webhook.groupName`. It must be unique in the
+# cluster.
 groupName: acme.opentelekomcloud.com
-credentialsSecretRef: cert-manager-webhook-opentelekomcloud-creds
+
+# true adds `--v=4` (debug logging). Credentials are never logged.
 debug: false
 
+# The cert-manager installation that calls the webhook. Its ServiceAccount is
+# allowed to create challenge payloads in `groupName`.
 certManager:
   namespace: cert-manager
   serviceAccountName: cert-manager
+
+# Secrets that hold the OTC access and secret keys.
+#
+# The chart never creates them and never takes credentials as values: deliver
+# them with your own tooling (External Secrets, Sealed Secrets, …). Issuers
+# reference them in `accessKeySecretRef` / `secretKeySecretRef`.
+#
+# The webhook may only `get` the Secrets listed here, in this one namespace.
+# For ClusterIssuers that is cert-manager's `--cluster-resource-namespace`
+# (default `cert-manager`). Issuers in other namespaces are not supported.
+secretAccess:
+  namespace: cert-manager
+  secretNames:
+    - cert-manager-webhook-opentelekomcloud-creds
+
+opentelekomcloud:
+  # Optional, the OTC project name to scope the credentials against. Used when
+  # an issuer's config sets no `projectName`. Not a secret.
+  projectName: ""
 
 image:
   # Registry host. Leave empty to put the full image reference in `repository`.
   # Where the image is published is not decided yet (D3), e.g. ghcr.io or registry.gitlab.com.
   registry: ghcr.io
   repository: cematgames/cert-manager-webhook-opentelekomcloud
-  tag: v0.3.2
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Optional, e.g. "sha256:…". When set, the image is pulled by digest.
+  digest: ""
   pullPolicy: IfNotPresent
 
+# Optional, references to existing Secrets used to pull the image, e.g.:
+# - name: my-registry-secret
 imagePullSecrets: []
-  # Optional, reference to an existing secret used to pull the image, e.g.:
-  # - name: my-registry-secret
 
+# Keep 1. OTC DNS has no optimistic locking, so replicas can overwrite each
+# other's TXT values; within one pod, operations on a name are serialised
+# (decision D1). More replicas are possible but not recommended.
 replicaCount: 1
+
+# RollingUpdate with maxUnavailable 0 keeps the webhook's API available during
+# a rollout. Old and new pod overlap for a few seconds.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
 
 nameOverride: ""
 fullnameOverride: ""
 
+podAnnotations: {}
+podLabels: {}
+
+priorityClassName: ""
+
+# Must stay above the webhook's 25s per-operation timeout, so an operation in
+# flight can finish when the pod stops.
+terminationGracePeriodSeconds: 30
+
 podSecurityContext:
-  runAsNonRoot: false
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 
 containerSecurityContext:
   allowPrivilegeEscalation: false
   capabilities:
-    add:
-      - NET_BIND_SERVICE
     drop:
       - ALL
   privileged: false
   readOnlyRootFilesystem: true
-  runAsNonRoot: false
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
+
+# The port the webhook listens on inside the pod. Above 1024, so no
+# capabilities are needed.
+containerPort: 8443
 
 service:
   type: ClusterIP
   port: 443
 
-resources: {}
-  # We usually recommend not to specify default resources and to leave this as a conscious
-  # choice for the user. This also increases chances charts run on environments with little
-  # resources, such as Minikube. If you do want to specify resources, uncomment the following
-  # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
-  # limits:
-  #  cpu: 100m
-  #  memory: 128Mi
-  # requests:
-  #  cpu: 100m
-  #  memory: 128Mi
+# No CPU limit, to avoid throttling during TLS handshakes.
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# Only useful with replicaCount > 1: with one replica, minAvailable 1 blocks
+# node drains.
+podDisruptionBudget:
+  enabled: false
+  # Set exactly one of minAvailable and maxUnavailable.
+  minAvailable: 1
+  maxUnavailable: null
+
+# When empty and replicaCount > 1, pods are spread across nodes (best effort).
+topologySpreadConstraints: []
 
 nodeSelector: {}
 
@@ -71,9 +125,8 @@ tolerations: []
 
 affinity: {}
 
-opentelekomcloud:
-  accessKey: ""
-  secretKey: ""
-  # Optional, the OTC project name to scope the credentials against.
-  # When empty, OS_PROJECT_NAME is not set on the deployment.
-  projectName: ""
+# The webhook's serving certificate, issued by a chart-local CA through
+# cert-manager. cert-manager renews both before they expire.
+pki:
+  caDuration: 43800h # 5y
+  servingCertificateDuration: 8760h # 1y

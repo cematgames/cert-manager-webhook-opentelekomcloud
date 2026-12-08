@@ -29,6 +29,10 @@ GOLANGCI_LINT := $(TOOLS_BIN)/golangci-lint
 GOVULNCHECK   := $(TOOLS_BIN)/govulncheck
 SETUP_ENVTEST := $(TOOLS_BIN)/setup-envtest
 
+# Image build metadata. SOURCE_DATE_EPOCH (last commit time) makes image timestamps reproducible.
+VERSION           ?= $(IMAGE_TAG)
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+
 # Disposable OTC DNS zone for the conformance suite, e.g. "example.com.".
 TEST_ZONE_NAME ?=
 # Secret generated for the conformance suite; its name must match testdata/opentelekomcloud/config.json.
@@ -101,7 +105,10 @@ helm-push: helm-package ## Push the chart to CHART_REGISTRY (run `helm registry 
 
 .PHONY: docker-build
 docker-build: ## Build the container image
-	docker build -t "$(IMAGE_NAME):$(IMAGE_TAG)" .
+	docker build \
+		--build-arg VERSION="$(VERSION)" \
+		--build-arg SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" \
+		-t "$(IMAGE_NAME):$(IMAGE_TAG)" .
 
 .PHONY: docker-push
 docker-push: ## Push the container image

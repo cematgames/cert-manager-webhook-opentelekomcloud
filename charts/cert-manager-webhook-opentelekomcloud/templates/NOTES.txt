@@ -1,0 +1,43 @@
+The OTC DNS-01 webhook is installed as {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }} in namespace {{ .Release.Namespace }}.
+It serves solver "opentelekomcloud" in API group {{ .Values.groupName }}.
+
+1. Create the credentials Secret with your own tooling (this chart never creates it).
+   The webhook may only read these Secrets in namespace {{ .Values.secretAccess.namespace }}:
+{{- range .Values.secretAccess.secretNames }}
+     - {{ . }}
+{{- end }}
+   Each needs the keys your issuer references, e.g. accessKey and secretKey.
+
+2. Reference it from a ClusterIssuer, for example (Let's Encrypt staging):
+
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging-otc
+spec:
+  acme:
+    email: you@example.com
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-staging-otc-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: {{ .Values.groupName }}
+            solverName: opentelekomcloud
+            config:
+              region: eu-de
+              accessKeySecretRef:
+                name: {{ first .Values.secretAccess.secretNames }}
+                key: accessKey
+              secretKeySecretRef:
+                name: {{ first .Values.secretAccess.secretNames }}
+                key: secretKey
+
+   ClusterIssuers read Secrets from cert-manager's --cluster-resource-namespace
+   (default cert-manager), which must match secretAccess.namespace.
+{{- if gt (int .Values.replicaCount) 1 }}
+
+WARNING: replicaCount is {{ .Values.replicaCount }}. OTC DNS has no optimistic locking, so replicas can
+overwrite each other's TXT values. 1 replica is recommended.
+{{- end }}
