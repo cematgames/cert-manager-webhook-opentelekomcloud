@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"fmt"
+
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	golangsdk "github.com/opentelekomcloud/gophertelekomcloud"
 	"github.com/opentelekomcloud/gophertelekomcloud/openstack/dns/v2/recordsets"
@@ -17,19 +18,20 @@ const (
 	verbosity                  = klog.Level(4)
 )
 
-// OpenTelekomCloudDnsProviderSolver implements the provider-specific logic needed to
+// OpenTelekomCloudDNSProviderSolver implements the provider-specific logic needed to
 // 'present' an ACME challenge TXT record for your own DNS provider.
 // To do so, it must implement the `github.com/cert-manager/cert-manager/pkg/acme/webhook.Solver`
 // interface.
-type OpenTelekomCloudDnsProviderSolver struct {
+type OpenTelekomCloudDNSProviderSolver struct {
 	context   context.Context
 	name      string
 	k8sClient *kubernetes.Clientset
 	dnsClient *golangsdk.ServiceClient
 }
 
-func NewOpenTelekomCloudDnsProviderSolver(ctx context.Context) *OpenTelekomCloudDnsProviderSolver {
-	return &OpenTelekomCloudDnsProviderSolver{
+// NewOpenTelekomCloudDNSProviderSolver returns a solver that uses ctx for OTC API calls.
+func NewOpenTelekomCloudDNSProviderSolver(ctx context.Context) *OpenTelekomCloudDNSProviderSolver {
+	return &OpenTelekomCloudDNSProviderSolver{
 		context: ctx,
 		name:    solverReferenceName,
 	}
@@ -41,7 +43,7 @@ func NewOpenTelekomCloudDnsProviderSolver(ctx context.Context) *OpenTelekomCloud
 // solvers configured with the same Name() **so long as they do not co-exist
 // within a single webhook deployment**.
 // For example, `cloudflare` may be used as the name of a solver.
-func (s *OpenTelekomCloudDnsProviderSolver) Name() string {
+func (s *OpenTelekomCloudDNSProviderSolver) Name() string {
 	return s.name
 }
 
@@ -50,9 +52,9 @@ func (s *OpenTelekomCloudDnsProviderSolver) Name() string {
 // This method should tolerate being called multiple times with the same value.
 // cert-manager itself will later perform a self check to ensure that the
 // solver has correctly configured the DNS provider.
-func (s *OpenTelekomCloudDnsProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
+func (s *OpenTelekomCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
 	klog.InfoS("starting challenge request present", "dnsName", ch.DNSName, "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	err := s.setOpenTelekomCloudDnsServiceClient(ch)
+	err := s.setOpenTelekomCloudDNSServiceClient(ch)
 	if err != nil {
 		return errors.Wrap(err, "present failed")
 	}
@@ -99,9 +101,9 @@ func (s *OpenTelekomCloudDnsProviderSolver) Present(ch *v1alpha1.ChallengeReques
 // value provided on the ChallengeRequest should be cleaned up.
 // This is in order to facilitate multiple DNS validations for the same domain
 // concurrently.
-func (s *OpenTelekomCloudDnsProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
+func (s *OpenTelekomCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
 	klog.InfoS("starting challenge request cleanup", "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	err := s.setOpenTelekomCloudDnsServiceClient(ch)
+	err := s.setOpenTelekomCloudDNSServiceClient(ch)
 	if err != nil {
 		return errors.Wrap(err, "clean up failed")
 	}
@@ -144,7 +146,7 @@ func (s *OpenTelekomCloudDnsProviderSolver) CleanUp(ch *v1alpha1.ChallengeReques
 // provider accounts.
 // The stopCh can be used to handle early termination of the webhook, in cases
 // where a SIGTERM or similar signal is sent to the webhook process.
-func (s *OpenTelekomCloudDnsProviderSolver) Initialize(kubeClientConfig *rest.Config, stopCh <-chan struct{}) error {
+func (s *OpenTelekomCloudDNSProviderSolver) Initialize(kubeClientConfig *rest.Config, stopCh <-chan struct{}) error {
 	klog.V(verbosity).Info(fmt.Sprintf("initializing cert-manager-webhook-%s", solverReferenceName))
 	initializeErr := fmt.Errorf("initializing cert-manager-webhook-%s failed", solverReferenceName)
 

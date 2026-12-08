@@ -1,3 +1,5 @@
+// Package dns implements the cert-manager DNS-01 webhook solver for
+// Open Telekom Cloud DNS.
 package dns
 
 import (
@@ -10,7 +12,7 @@ import (
 	extapi "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-// OpenTelekomCloudDnsProviderConfig is a structure that is used to decode into when
+// OpenTelekomCloudDNSProviderConfig is a structure that is used to decode into when
 // solving a DNS01 challenge.
 // This information is provided by cert-manager, and may be a reference to
 // additional configuration that's needed to solve the challenge for this
@@ -26,16 +28,16 @@ import (
 //
 // If credentials need to be used by your provider here, you should reference a
 // Kubernetes Secret resource and fetch these credentials using a Kubernetes clientset.
-type OpenTelekomCloudDnsProviderConfig struct {
+type OpenTelekomCloudDNSProviderConfig struct {
 	// These fields will be set by users in the
 	// `issuer.spec.acme.dns01.providers.webhook.config` field.
-	Region             string                    `json:"region,required"`
+	Region             string                    `json:"region"`
 	ProjectName        string                    `json:"projectName,omitempty"`
 	AccessKeySecretRef *corev1.SecretKeySelector `json:"accessKeySecretRef,omitempty"`
 	SecretKeySecretRef *corev1.SecretKeySelector `json:"secretKeySecretRef,omitempty"`
 }
 
-// OpenTelekomCloudDnsProviderSecrets is a structure that is used to load the credentials from
+// OpenTelekomCloudDNSProviderSecrets is a structure that is used to load the credentials from
 // environment variables when solving a DNS01 challenge locally as the config.json
 // refers only to Kubernetes secrets for the Open Telekom Cloud Access and Secret keys.
 //
@@ -46,15 +48,15 @@ type OpenTelekomCloudDnsProviderConfig struct {
 // specific Domain/Project. Moving the credential keys as environment variables defined
 // individually for each Solver, via a SecretRef and not directly, gives us the flexibility
 // to work with multiple tenants from the same Webhook.
-type OpenTelekomCloudDnsProviderSecrets struct {
+type OpenTelekomCloudDNSProviderSecrets struct {
 	AccessKey string `env:"OS_ACCESS_KEY,required"`
 	SecretKey string `env:"OS_SECRET_KEY,required"`
 }
 
 // loadConfig is a small helper function that decodes JSON configuration into
 // the typed config struct.
-func loadConfig(cfgJSON *extapi.JSON) (OpenTelekomCloudDnsProviderConfig, error) {
-	cfg := OpenTelekomCloudDnsProviderConfig{}
+func loadConfig(cfgJSON *extapi.JSON) (OpenTelekomCloudDNSProviderConfig, error) {
+	cfg := OpenTelekomCloudDNSProviderConfig{}
 	// handle the 'base case' where no configuration has been provided
 	if cfgJSON != nil {
 		if err := json.Unmarshal(cfgJSON.Raw, &cfg); err != nil {
@@ -71,7 +73,7 @@ func loadConfig(cfgJSON *extapi.JSON) (OpenTelekomCloudDnsProviderConfig, error)
 // ResolveProjectName returns the project name from the config if set,
 // otherwise it falls back to the OS_PROJECT_NAME environment variable
 // when available. Both values are trimmed of surrounding whitespace.
-func ResolveProjectName(config OpenTelekomCloudDnsProviderConfig) string {
+func ResolveProjectName(config OpenTelekomCloudDNSProviderConfig) string {
 	if config.ProjectName != "" {
 		return strings.TrimSpace(config.ProjectName)
 	}

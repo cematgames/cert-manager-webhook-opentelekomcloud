@@ -2,6 +2,9 @@ package dns
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
+
 	"github.com/caarlos0/env/v11"
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	golangsdk "github.com/opentelekomcloud/gophertelekomcloud"
@@ -12,31 +15,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
-	"math/rand"
-	"strconv"
-	"strings"
 )
 
 const (
-	primaryDnsIpAddress   string = "100.125.4.25"
-	secondaryDnsIpAddress string = "100.125.129.199"
-	authUrl               string = "https://iam.%s.otc.t-systems.com:443/v3"
-	txtRecordSetType      string = "TXT"
+	authURL          string = "https://iam.%s.otc.t-systems.com:443/v3"
+	txtRecordSetType string = "TXT"
 )
 
-var (
-	OpenTelekomCloudDnsServers = []string{primaryDnsIpAddress, secondaryDnsIpAddress}
-)
-
-func GetOpenTelekomCloudDnsServerAddress() string {
-	idx := rand.Intn(len(OpenTelekomCloudDnsServers))
-	dnsServerAddress := OpenTelekomCloudDnsServers[idx]
-
-	klog.V(verbosity).Info(fmt.Sprintf("opentelekomcloud nameserver %s will be used", dnsServerAddress))
-	return dnsServerAddress
-}
-
-func (s *OpenTelekomCloudDnsProviderSolver) setOpenTelekomCloudDnsServiceClient(ch *v1alpha1.ChallengeRequest) error {
+func (s *OpenTelekomCloudDNSProviderSolver) setOpenTelekomCloudDNSServiceClient(ch *v1alpha1.ChallengeRequest) error {
 	if s.dnsClient != nil {
 		return nil
 	}
@@ -49,22 +35,22 @@ func (s *OpenTelekomCloudDnsProviderSolver) setOpenTelekomCloudDnsServiceClient(
 	klog.V(verbosity).Info("loaded challenge request config")
 
 	inCluster := false
-	secret := &OpenTelekomCloudDnsProviderSecrets{}
+	secret := &OpenTelekomCloudDNSProviderSecrets{}
 	err = env.Parse(secret)
 	if err != nil {
-		klog.V(verbosity).Info(fmt.Sprintf("no ak/sk pair found in env variables, falling back to kubernetes secrets"))
+		klog.V(verbosity).Info("no ak/sk pair found in env variables, falling back to kubernetes secrets")
 		inCluster = true
 	}
 
 	if inCluster {
-		secret, err = s.getOpenTelekomCloudDnsProviderSecrets(config, ch)
+		secret, err = s.getOpenTelekomCloudDNSProviderSecrets(config, ch)
 		if err != nil {
 			return errors.Wrap(err, "failed to load access and secret keys")
 		}
 	}
 
 	authOpts := golangsdk.AKSKAuthOptions{
-		IdentityEndpoint: fmt.Sprintf(authUrl, config.Region),
+		IdentityEndpoint: fmt.Sprintf(authURL, config.Region),
 		AccessKey:        secret.AccessKey,
 		SecretKey:        secret.SecretKey,
 	}
@@ -93,10 +79,10 @@ func (s *OpenTelekomCloudDnsProviderSolver) setOpenTelekomCloudDnsServiceClient(
 	return nil
 }
 
-func (s *OpenTelekomCloudDnsProviderSolver) getOpenTelekomCloudDnsProviderSecrets(
-	config OpenTelekomCloudDnsProviderConfig,
+func (s *OpenTelekomCloudDNSProviderSolver) getOpenTelekomCloudDNSProviderSecrets(
+	config OpenTelekomCloudDNSProviderConfig,
 	ch *v1alpha1.ChallengeRequest,
-) (*OpenTelekomCloudDnsProviderSecrets, error) {
+) (*OpenTelekomCloudDNSProviderSecrets, error) {
 	ak, err := s.getSecret(ch.ResourceNamespace, config.AccessKeySecretRef)
 	if err != nil {
 		return nil, err
@@ -107,7 +93,7 @@ func (s *OpenTelekomCloudDnsProviderSolver) getOpenTelekomCloudDnsProviderSecret
 		return nil, err
 	}
 
-	secret := OpenTelekomCloudDnsProviderSecrets{
+	secret := OpenTelekomCloudDNSProviderSecrets{
 		AccessKey: ak,
 		SecretKey: sk,
 	}
@@ -115,7 +101,7 @@ func (s *OpenTelekomCloudDnsProviderSolver) getOpenTelekomCloudDnsProviderSecret
 	return &secret, nil
 }
 
-func (s *OpenTelekomCloudDnsProviderSolver) getSecret(namespace string, secretKeyRef *corev1.SecretKeySelector) (string, error) {
+func (s *OpenTelekomCloudDNSProviderSolver) getSecret(namespace string, secretKeyRef *corev1.SecretKeySelector) (string, error) {
 	secret, err := s.k8sClient.CoreV1().Secrets(namespace).Get(s.context, secretKeyRef.Name, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("could not fetch secret %s: %w", secretKeyRef.Name, err)
@@ -130,7 +116,7 @@ func (s *OpenTelekomCloudDnsProviderSolver) getSecret(namespace string, secretKe
 	return string(data), nil
 }
 
-func (s *OpenTelekomCloudDnsProviderSolver) getResolvedZone(ch *v1alpha1.ChallengeRequest) (*zones.Zone, error) {
+func (s *OpenTelekomCloudDNSProviderSolver) getResolvedZone(ch *v1alpha1.ChallengeRequest) (*zones.Zone, error) {
 	action := strings.ToLower(string(ch.Action))
 
 	listOpts := zones.ListOpts{
@@ -164,7 +150,7 @@ func (s *OpenTelekomCloudDnsProviderSolver) getResolvedZone(ch *v1alpha1.Challen
 	return &allZones[zoneIdx], nil
 }
 
-func (s *OpenTelekomCloudDnsProviderSolver) getTxtRecordSetsByZone(ch *v1alpha1.ChallengeRequest, zone *zones.Zone) ([]recordsets.RecordSet, error) {
+func (s *OpenTelekomCloudDNSProviderSolver) getTxtRecordSetsByZone(ch *v1alpha1.ChallengeRequest, zone *zones.Zone) ([]recordsets.RecordSet, error) {
 	action := strings.ToLower(string(ch.Action))
 
 	recordsetsListOpts := recordsets.ListOpts{
@@ -189,7 +175,6 @@ func (s *OpenTelekomCloudDnsProviderSolver) getTxtRecordSetsByZone(ch *v1alpha1.
 func getQuotedString(s string) string {
 	if strings.HasPrefix(s, "\"") && strings.HasSuffix(s, "\"") {
 		return s
-	} else {
-		return strconv.Quote(s)
 	}
+	return strconv.Quote(s)
 }

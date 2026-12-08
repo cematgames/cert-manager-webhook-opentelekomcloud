@@ -1,0 +1,29 @@
+version: "2"
+
+run:
+  build-tags:
+    - conformance
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - gosec
+    - ineffassign
+    - revive
+    - staticcheck
+    - unused
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/akyriako/cert-manager-webhook-opentelekomcloud
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,11 +1,15 @@
+// Command cert-manager-webhook-opentelekomcloud runs the cert-manager DNS-01
+// webhook server for Open Telekom Cloud DNS.
 package main
 
 import (
 	"context"
-	"github.com/akyriako/cert-manager-webhook-opentelekomcloud/pkg/dns"
+
 	"github.com/caarlos0/env/v11"
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/cmd"
 	"k8s.io/klog/v2"
+
+	"github.com/akyriako/cert-manager-webhook-opentelekomcloud/pkg/dns"
 )
 
 type config struct {
@@ -39,5 +43,5 @@ func main() {
 	// You can register multiple DNS provider implementations with a single
 	// webhook, where the Name() method will be used to disambiguate between
 	// the different implementations.
-	cmd.RunWebhookServer(cfg.GroupName, dns.NewOpenTelekomCloudDnsProviderSolver(context.Background()))
+	cmd.RunWebhookServer(cfg.GroupName, dns.NewOpenTelekomCloudDNSProviderSolver(context.Background()))
 }

@@ -1,5 +1,7 @@
 
-> Repo's initial base is https://github.com/akyriako/cert-manager-webhook-opentelekomcloud
+> [!NOTE]
+> This repository, [cematgames/cert-manager-webhook-opentelekomcloud](https://github.com/cematgames/cert-manager-webhook-opentelekomcloud),
+> is a fork of [akyriako/cert-manager-webhook-opentelekomcloud](https://github.com/akyriako/cert-manager-webhook-opentelekomcloud).
 
 # ACME webhook for Open Telekom Cloud DNS
 
@@ -235,8 +237,7 @@ make rendered-manifest.yaml
 ```
 
 > [!NOTE]
-> Before executing the above target, you have to make sure that you have set the values of the following environment
-> variables: `OS_ACCESS_KEY` and `OS_SECRET_KEY`.
+> The rendered manifests contain no credentials. Create the credentials Secret separately.
 
 The last one will create a yaml file that will contain all required manifests, `rendered-manifest.yaml`, in folder `_out`:
 You can then deploy them in your Kubernetes cluster using `kubectl`:
@@ -266,14 +267,14 @@ Consequently, you might need to change the chart template values so they acknowl
 
 #### DNS Solver Configuration
 
-If you need to extend the configuration of the solver, extending its API Specs, you should extend struct `OpenTelekomCloudDnsProviderConfig`
+If you need to extend the configuration of the solver, extending its API Specs, you should extend struct `OpenTelekomCloudDNSProviderConfig`
 which can be found in [config.go](pkg%2Fdns%2Fconfig.go):
 
 ```go
-type OpenTelekomCloudDnsProviderConfig struct {
+type OpenTelekomCloudDNSProviderConfig struct {
 	// These fields will be set by users in the
 	// `issuer.spec.acme.dns01.providers.webhook.config` field.
-	Region             string                    `json:"region,required"`
+	Region             string                    `json:"region"`
 	ProjectName        string                    `json:"projectName,omitempty"`
 	AccessKeySecretRef *corev1.SecretKeySelector `json:"accessKeySecretRef,omitempty"`
 	SecretKeySecretRef *corev1.SecretKeySelector `json:"secretKeySecretRef,omitempty"`
@@ -287,11 +288,11 @@ Consequently, you might need to change the chart template values so they acknowl
 
 #### Secrets
 
-If you need to extend the secrets & credentials of the solver, you should extend struct `OpenTelekomCloudDnsProviderSecrets`
+If you need to extend the secrets & credentials of the solver, you should extend struct `OpenTelekomCloudDNSProviderSecrets`
 which can be found in [config.go](pkg%2Fdns%2Fconfig.go):
 
 ```go
-type OpenTelekomCloudDnsProviderSecrets struct {
+type OpenTelekomCloudDNSProviderSecrets struct {
 	AccessKey string `env:"OS_ACCESS_KEY,required"`
 	SecretKey string `env:"OS_SECRET_KEY,required"`
 }
@@ -309,9 +310,10 @@ All DNS providers must run the DNS01 provider conformance testing suite, else th
 when used with cert-manager.
 
 ```bash
-$ OS_DEBUG=true OS_ACCESS_KEY={AccessKey} OS_SECRET_KEY={SecretKey} TEST_ZONE_NAME=example.com. make test
+$ OS_ACCESS_KEY={AccessKey} OS_SECRET_KEY={SecretKey} TEST_ZONE_NAME=example.com. make test-conformance
 ```
 > [!NOTE]
 > Fill in the values of `OS_ACCESS_KEY` and `OS_SECRET_KEY`. Replace `example.com.` with your own (sub)domain.
 > Make sure not to forget the trailing `.` in the `TEST_ZONE_NAME` value. You can omit any variable already defined
-> in your session's environment variables.
+> in your session's environment variables. Use a disposable test zone only. The suite is behind the `conformance`
+> build tag and downloads envtest binaries via `setup-envtest`; `make test` runs only the offline unit tests.
