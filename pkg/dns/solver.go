@@ -95,26 +95,28 @@ func (s *OpenTelekomCloudDNSProviderSolver) initialize(client kubernetes.Interfa
 // ch.ResolvedFQDN, creating the recordset if needed. Other values are kept.
 // Calling it again with the same value is a no-op.
 func (s *OpenTelekomCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
-	return s.run(ch, "present", func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error {
-		z, err := api.FindPublicZone(ch.ResolvedZone)
-		if err != nil {
-			return err
-		}
-		return s.changeTXT(ctx, api, z.ID, ch.ResolvedFQDN, cfg.TTL, addTXT(ch.Key))
-	})
+	return s.run(ch, "present", s.txtOperation(ch, addTXT(ch.Key)))
 }
 
 // CleanUp removes the challenge's value from the TXT recordset of
 // ch.ResolvedFQDN and keeps the other values. It deletes the recordset only
 // when no value is left. Calling it again is a no-op.
 func (s *OpenTelekomCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
-	return s.run(ch, "cleanup", func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error {
+	return s.run(ch, "cleanup", s.txtOperation(ch, removeTXT(ch.Key)))
+}
+
+// txtOperation returns the operation that finds the challenge's public zone
+// and applies change to the TXT recordset of ch.ResolvedFQDN in it.
+func (s *OpenTelekomCloudDNSProviderSolver) txtOperation(ch *v1alpha1.ChallengeRequest, change txtChange) operation {
+	return func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error {
 		z, err := api.FindPublicZone(ch.ResolvedZone)
 		if err != nil {
 			return err
 		}
-		return s.changeTXT(ctx, api, z.ID, ch.ResolvedFQDN, cfg.TTL, removeTXT(ch.Key))
-	})
+		logger := klog.FromContext(ctx).WithValues("zoneID", z.ID)
+		logger.V(4).Info("found public zone")
+		return s.changeTXT(klog.NewContext(ctx, logger), api, z.ID, ch.ResolvedFQDN, cfg.TTL, change)
+	}
 }
 
 // operation is one challenge operation, run with an OTC client built for it.
@@ -125,7 +127,8 @@ type operation func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProv
 // calls fn. Returned errors and log lines never contain the credentials.
 func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, action string, fn operation) error {
 	logger := klog.Background().WithValues(
-		"action", action, "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone, "uid", ch.UID)
+		"action", action, "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone,
+		"namespace", ch.ResourceNamespace, "uid", ch.UID)
 
 	if s.ctx.Err() != nil {
 		err := fmt.Errorf("%s %s: webhook is shutting down", action, ch.ResolvedFQDN)
@@ -133,7 +136,9 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 		return err
 	}
 	if s.k8sClient == nil {
-		return fmt.Errorf("%s %s: solver is not initialized", action, ch.ResolvedFQDN)
+		err := fmt.Errorf("%s %s: solver is not initialized", action, ch.ResolvedFQDN)
+		logger.Error(err, "challenge operation refused")
+		return err
 	}
 
 	// Detach from s.ctx so that stopping the webhook does not abort an
@@ -142,6 +147,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 	defer cancel()
 	ctx = klog.NewContext(ctx, logger)
 
+	start := time.Now()
 	logger.Info("starting challenge operation")
 
 	var creds credentials
@@ -162,10 +168,10 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 	}()
 	if err != nil {
 		err = creds.redact(fmt.Errorf("%s %s in zone %s: %w", action, ch.ResolvedFQDN, ch.ResolvedZone, err))
-		logger.Error(err, "challenge operation failed")
+		logger.Error(err, "challenge operation failed", "duration", time.Since(start).Round(time.Millisecond))
 		return err
 	}
 
-	logger.Info("completed challenge operation")
+	logger.Info("completed challenge operation", "duration", time.Since(start).Round(time.Millisecond))
 	return nil
 }

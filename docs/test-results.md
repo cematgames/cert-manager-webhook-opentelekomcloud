@@ -13,6 +13,10 @@ make test-conformance TEST_ZONE_NAME=acme-test.example.com.
 
 `make test-integration` prints every measurement as a `RESULT` line (also in `_out/integration.log`).
 
+End-to-end issuance against Let's Encrypt staging and Gateway API (planned Phase 8) was skipped by decision: only the
+webhook is tested, not the deployment. Strict conformance covers two values on one name
+(`Extended/DeleteOneRetainsOthers`), which is what a wildcard + apex certificate needs.
+
 ## Runs
 
 | Date | Commit | Region | Integration | Conformance (strict) | Notes |

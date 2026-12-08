@@ -101,6 +101,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) changeTXT(ctx context.Context, api d
 		return err
 	}
 	defer unlock()
+	klog.FromContext(ctx).V(4).Info("acquired recordset lock")
 	return s.retry.converge(ctx, api, zoneID, fqdn, ttl, change)
 }
 
@@ -151,11 +152,13 @@ func (p retryPolicy) converge(ctx context.Context, api dnsAPI, zoneID, fqdn stri
 		}
 		want, done := change(current)
 		if done {
+			logger.V(2).Info("TXT recordset is in the intended state", "writes", writes, "values", len(current))
 			return nil
 		}
 		if deleting {
 			lastErr = fmt.Errorf("TXT recordset %s is %s: %w", fqdn, rs.Status, errTransient)
 			wrote = false
+			logger.V(4).Info("waiting for recordset deletion to complete", "recordSetID", rs.ID, "status", rs.Status)
 			if err := wait(p.pollInterval); err != nil {
 				return err
 			}
@@ -177,7 +180,7 @@ func (p retryPolicy) converge(ctx context.Context, api dnsAPI, zoneID, fqdn stri
 
 		if rs != nil && isPending(rs.Status) {
 			lastErr = fmt.Errorf("TXT recordset %s is %s: %w", fqdn, rs.Status, errTransient)
-			logger.V(4).Info("waiting for recordset to become ACTIVE", "status", rs.Status)
+			logger.V(4).Info("waiting for recordset to become ACTIVE", "recordSetID", rs.ID, "status", rs.Status)
 			if err := wait(p.pollInterval); err != nil {
 				return err
 			}

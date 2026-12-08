@@ -34,6 +34,11 @@ First release of the [cematgames](https://github.com/cematgames/cert-manager-web
 - Per-recordset locking, read-after-write verification and bounded retries; waiting while a recordset is `PENDING_*`.
 - Timeouts (10s per request, 25s per operation), no 20-minute SDK 429 backoff, graceful shutdown.
 - Credentials are redacted from errors and logs.
+- Structured logs with the same keys on every line of a challenge operation (`action`, `fqdn`, `zone`, `zoneID`,
+  `namespace`, `uid`), and the operation's `duration`. TXT values are never logged.
+- Documentation: [architecture](docs/architecture.md), [security](docs/security.md), [operations](docs/operations.md),
+  [OTC IAM policy](docs/iam.md), [test results](docs/test-results.md); README with ArgoCD, Gateway API and
+  troubleshooting sections.
 - Chart: namespaced, name-scoped Secret RBAC; non-root, read-only, distroless image; PDB, topology spread,
   priority class, resources, configurable CA/serving certificate durations, NOTES with a ClusterIssuer example.
 - CI (tests with `-race`, golangci-lint, govulncheck, helm lint, image build + Grype scan) and a tag-triggered release

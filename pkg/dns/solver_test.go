@@ -280,23 +280,29 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// klogFlagsOnce configures klog once per test binary. klog's flag variables
+// are not synchronised, so setting them while a goroutine of an earlier test
+// still logs (e.g. "stop signal received") is a data race. Only the output,
+// which klog guards with a lock, is switched per test.
+var klogFlagsOnce sync.Once
+
 // captureKlog redirects klog output into a buffer for the test.
 func captureKlog(t *testing.T) *syncBuffer {
 	t.Helper()
-	fs := flag.NewFlagSet("klog", flag.ContinueOnError)
-	klog.InitFlags(fs)
-	for k, v := range map[string]string{"logtostderr": "false", "alsologtostderr": "false", "v": "4"} {
-		if err := fs.Set(k, v); err != nil {
-			t.Fatal(err)
+	klogFlagsOnce.Do(func() {
+		fs := flag.NewFlagSet("klog", flag.ContinueOnError)
+		klog.InitFlags(fs)
+		for k, v := range map[string]string{"logtostderr": "false", "alsologtostderr": "false", "v": "4"} {
+			if err := fs.Set(k, v); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
+	})
 	buf := &syncBuffer{}
 	klog.SetOutput(buf)
 	t.Cleanup(func() {
 		klog.Flush()
 		klog.SetOutput(os.Stderr)
-		_ = fs.Set("logtostderr", "true")
-		_ = fs.Set("v", "0")
 	})
 	return buf
 }
@@ -418,6 +424,61 @@ func TestCredentialsNotInErrorsOrLogs(t *testing.T) {
 	}
 	if strings.Contains(out, testAK) || strings.Contains(out, testSK) {
 		t.Fatalf("logs leak credentials:\n%s", out)
+	}
+}
+
+// Phase 9: every operation log line carries the same keys, and no TXT value
+// or credential is logged.
+func TestOperationLogKeys(t *testing.T) {
+	logs := captureKlog(t)
+	s, _ := newTestSolver(t, &recordingFactory{api: newFakeDNS("example.com.")})
+	const key = "challenge-token-must-not-be-logged"
+	ch := challenge("cert-manager", "creds", key)
+
+	if err := s.Present(ch); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CleanUp(ch); err != nil {
+		t.Fatal(err)
+	}
+	klog.Flush()
+	out := logs.String()
+
+	for _, action := range []string{"present", "cleanup"} {
+		var completed string
+		for line := range strings.Lines(out) {
+			if strings.Contains(line, `"completed challenge operation"`) && strings.Contains(line, `action="`+action+`"`) {
+				completed = line
+			}
+		}
+		if completed == "" {
+			t.Fatalf("no completion line for %s in:\n%s", action, out)
+		}
+		for _, kv := range []string{
+			`fqdn="_acme-challenge.example.com."`, `zone="example.com."`, `namespace="cert-manager"`,
+			`uid="uid-1"`, `duration="`,
+		} {
+			if !strings.Contains(completed, kv) {
+				t.Errorf("%s completion line lacks %s: %s", action, kv, completed)
+			}
+		}
+	}
+	for _, msg := range []string{"creating TXT recordset", "deleting TXT recordset", "TXT recordset is in the intended state"} {
+		found := false
+		for line := range strings.Lines(out) {
+			if strings.Contains(line, msg) {
+				found = true
+				if !strings.Contains(line, `zoneID="zone-1"`) || !strings.Contains(line, `action="`) {
+					t.Errorf("record log line lacks zoneID or action: %s", line)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no %q line in:\n%s", msg, out)
+		}
+	}
+	if strings.Contains(out, key) || strings.Contains(out, testAK) || strings.Contains(out, testSK) {
+		t.Fatalf("logs contain a TXT value or credentials:\n%s", out)
 	}
 }
 
