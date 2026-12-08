@@ -59,6 +59,14 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint (incl. conformance-tagged files)
 vuln: $(GOVULNCHECK) ## Scan for known vulnerabilities
 	$(GOVULNCHECK) ./...
 
+.PHONY: test-integration
+test-integration: | $(OUT) ## Run integration tests against a real OTC zone (needs TEST_ZONE_NAME, OS_ACCESS_KEY, OS_SECRET_KEY)
+	@test -n "$(TEST_ZONE_NAME)" || { echo "TEST_ZONE_NAME is required (disposable zone only)"; exit 1; }
+	@test -n "$$OS_ACCESS_KEY" && test -n "$$OS_SECRET_KEY" || { echo "OS_ACCESS_KEY and OS_SECRET_KEY are required"; exit 1; }
+	set -o pipefail; TEST_ZONE_NAME="$(TEST_ZONE_NAME)" \
+	$(GO) test -tags integration -count=1 -v -timeout 30m -run '^TestIntegration' ./pkg/dns/ 2>&1 | tee $(OUT)/integration.log
+	@echo "Measurements:"; grep 'RESULT' $(OUT)/integration.log || true
+
 .PHONY: test-conformance
 test-conformance: $(SETUP_ENVTEST) ## Run cert-manager conformance against a real OTC zone (needs TEST_ZONE_NAME, OS_ACCESS_KEY, OS_SECRET_KEY)
 	@test -n "$(TEST_ZONE_NAME)" || { echo "TEST_ZONE_NAME is required (disposable zone only)"; exit 1; }

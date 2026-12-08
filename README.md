@@ -283,6 +283,14 @@ client. The keys stay in memory and are redacted from errors and logs. See
 > Access & Secret keys are enough to create an Open Telekom Cloud Provider Client and a DNS Service Client. User, Password,
 > Domain or Tenant identifiers are not needed for the DNS Solver to work. 
 
+### Integration Testing
+
+`make test-integration TEST_ZONE_NAME=acme-test.example.com.` runs the `integration`-tagged tests in `pkg/dns` against a
+real, disposable OTC zone with `OS_ACCESS_KEY` / `OS_SECRET_KEY` of the dedicated webhook IAM user (see
+[docs/iam.md](docs/iam.md)). They check the record lifecycle, OTC's API behaviour (TTL limits, writes during
+`PENDING_*`, update semantics) and measure lost updates between two concurrent processes. Results are recorded in
+[docs/test-results.md](docs/test-results.md).
+
 ### Conformance Testing
 
 All DNS providers must run the DNS01 provider conformance testing suite, else they will have undetermined behaviour 
