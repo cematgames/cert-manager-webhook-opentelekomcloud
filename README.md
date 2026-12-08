@@ -48,7 +48,7 @@ If `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey` are **both set*
 - populate secret's `data` with the encoded values of `opentelekomcloud.accessKey` and `opentelekomcloud.secretKey`
 
 ```bash
-helm repo add cmw-otc https://akyriako.github.io/cert-manager-webhook-opentelekomcloud/
+helm repo add cmw-otc https://cematgames.github.io/cert-manager-webhook-opentelekomcloud/
 helm repo update
 
 helm upgrade --install $CHART_RELEASE_NAME cmw-otc/cert-manager-webhook-opentelekomcloud \
@@ -100,7 +100,7 @@ Deploy the secret with `kubectl`
 and then deploy the webhook:
 
 ```bash
-helm repo add cmw-otc https://akyriako.github.io/cert-manager-webhook-opentelekomcloud/
+helm repo add cmw-otc https://cematgames.github.io/cert-manager-webhook-opentelekomcloud/
 helm repo update
 
 helm upgrade --install $CHART_RELEASE_NAME cmw-otc/cert-manager-webhook-opentelekomcloud \

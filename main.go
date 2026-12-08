@@ -9,7 +9,7 @@ import (
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/cmd"
 	"k8s.io/klog/v2"
 
-	"github.com/akyriako/cert-manager-webhook-opentelekomcloud/pkg/dns"
+	"github.com/cematgames/cert-manager-webhook-opentelekomcloud/pkg/dns"
 )
 
 type config struct {

@@ -15,7 +15,7 @@ certManager:
   serviceAccountName: cert-manager
 
 image:
-  repository: quay.io/akyriako/cert-manager-webhook-opentelekomcloud
+  repository: ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud
   tag: v0.3.2
   pullPolicy: IfNotPresent
 

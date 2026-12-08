@@ -22,7 +22,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/akyriako/cert-manager-webhook-opentelekomcloud
+        - github.com/cematgames/cert-manager-webhook-opentelekomcloud
 
 issues:
   max-issues-per-linter: 0

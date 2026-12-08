@@ -17,7 +17,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	"github.com/akyriako/cert-manager-webhook-opentelekomcloud/pkg/dns"
+	"github.com/cematgames/cert-manager-webhook-opentelekomcloud/pkg/dns"
 )
 
 // HACK: Sets the controller-runtime logger otherwise test suite is raising a warning

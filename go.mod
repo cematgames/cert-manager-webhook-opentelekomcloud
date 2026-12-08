@@ -1,4 +1,4 @@
-module github.com/akyriako/cert-manager-webhook-opentelekomcloud
+module github.com/cematgames/cert-manager-webhook-opentelekomcloud
 
 go 1.26.0
 

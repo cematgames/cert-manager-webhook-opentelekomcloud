@@ -1,6 +1,6 @@
 GO ?= go
 
-IMAGE_NAME ?= quay.io/akyriako/cert-manager-webhook-opentelekomcloud
+IMAGE_NAME ?= ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud
 IMAGE_TAG  ?= v0.3.2
 
 CHART_DIR    := charts/cert-manager-webhook-opentelekomcloud
