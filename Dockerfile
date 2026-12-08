@@ -1,11 +1,10 @@
 # syntax=docker/dockerfile:1
 
-# Base images are pinned by digest. Update tag and digest together, e.g. with
-#   crane digest golang:1.26.11-alpine3.24
-ARG GO_IMAGE=golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+# Base images are pinned by digest, directly in the FROM lines so that
+# Dependabot can update them. Keep the Go version in line with the toolchain
+# directive in go.mod.
 
-FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 
 WORKDIR /workspace
 ENV CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN=local
@@ -25,7 +24,7 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
       -ldflags "-s -w -X main.version=${VERSION}" -o /out/webhook .
 
 # distroless/static: no shell, no package manager, CA certificates included.
-FROM ${RUNTIME_IMAGE}
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 COPY --from=build /out/webhook /webhook
 

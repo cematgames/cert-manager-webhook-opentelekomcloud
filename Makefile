@@ -1,16 +1,16 @@
 GO ?= go
 
-# Where the image and the chart are published. Decision D3 is still open (GHCR, a private GitLab registry, …).
-# Any OCI registry works. Examples:
-#   make docker-push helm-push REGISTRY=ghcr.io REGISTRY_NAMESPACE=cematgames
-#   make docker-push helm-push REGISTRY=registry.gitlab.com REGISTRY_NAMESPACE=<group>/<project>
+# Where the image and the chart are published (D3: GHCR). Releases are built by .github/workflows/release.yml
+# on a tag vX.Y.Z; these variables are for local builds and pushes to any OCI registry, e.g.
+#   make docker-push helm-push REGISTRY=registry.example.com REGISTRY_NAMESPACE=<namespace>
 REGISTRY           ?= ghcr.io
 REGISTRY_NAMESPACE ?= cematgames
 IMAGE_REPOSITORY   ?= $(REGISTRY_NAMESPACE)/cert-manager-webhook-opentelekomcloud
 IMAGE_NAME         ?= $(REGISTRY)/$(IMAGE_REPOSITORY)
-IMAGE_TAG          ?= v0.3.2
 CHART_REGISTRY     ?= oci://$(REGISTRY)/$(REGISTRY_NAMESPACE)/charts
 CHART_VERSION      := $(shell awk '/^version:/ {print $$2}' charts/cert-manager-webhook-opentelekomcloud/Chart.yaml)
+# The image tag follows the chart's appVersion, as in a release.
+IMAGE_TAG          ?= $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' charts/cert-manager-webhook-opentelekomcloud/Chart.yaml)
 
 CHART_DIR    := charts/cert-manager-webhook-opentelekomcloud
 RELEASE_NAME ?= test

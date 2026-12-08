@@ -17,8 +17,9 @@ This automation is crucial for securing web applications and services deployed o
 ## Installation
 
 > [!WARNING]
-> This fork does not publish its image or chart yet: the registry (GHCR, a private GitLab registry, …) is still
-> open. The `helm repo add` URLs below are placeholders. Until then, build and push with
+> No release has been published yet. Releases are built from a `vX.Y.Z` tag by
+> [release.yml](.github/workflows/release.yml): the image goes to `ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud`
+> and the chart to `oci://ghcr.io/cematgames/charts`. Until the first release, build and push with
 > `make docker-push helm-push REGISTRY=<host> REGISTRY_NAMESPACE=<namespace>` and set `image.registry` /
 > `image.repository` in your values.
 
@@ -76,12 +77,22 @@ data:
 Then deploy the webhook:
 
 ```bash
-helm repo add cmw-otc https://cematgames.github.io/cert-manager-webhook-opentelekomcloud/
-helm repo update
-
-helm upgrade --install $CHART_RELEASE_NAME cmw-otc/cert-manager-webhook-opentelekomcloud \
+helm upgrade --install $CHART_RELEASE_NAME \
+  oci://ghcr.io/cematgames/charts/cert-manager-webhook-opentelekomcloud --version 0.4.0 \
   --namespace cert-manager
 ```
+
+The released chart pulls the image by digest. Images and charts are signed with cosign (keyless, GitHub OIDC) and the
+image carries an SPDX SBOM and SLSA build provenance. Verify an image before use:
+
+```bash
+cosign verify ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud:v0.4.0 \
+  --certificate-identity-regexp '^https://github.com/cematgames/cert-manager-webhook-opentelekomcloud/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+With ArgoCD, use the OCI chart as an Application source (`repoURL: ghcr.io/cematgames/charts`,
+`chart: cert-manager-webhook-opentelekomcloud`, `targetRevision: 0.4.0`).
 
 ## Usage
 
@@ -230,14 +241,8 @@ kubectl apply -f _out/rendered-manifest.yaml
 
 #### Webhook Configuration
 
-If you need to extend the webhook configuration via environment variables, you should extend struct `config`
-which can be found in [main.go](main.go):
-
-```go
-type config struct {
-	GroupName string `env:"GROUP_NAME" envDefault:"acme.opentelekomcloud.com"`
-}
-```
+The webhook reads one environment variable, `GROUP_NAME` (default `acme.opentelekomcloud.com`), in
+[main.go](main.go). Add new settings there in the same way.
 
 > [!CAUTION]
 > No sensitive information (either in plain or encoded text) should be added here for any reason.

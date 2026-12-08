@@ -2,8 +2,8 @@ apiVersion: v2
 name: cert-manager-webhook-opentelekomcloud
 description: ACME DNS01 solver webhook for Open Telekom Cloud DNS
 
-version: 0.3.2
-appVersion: "v0.3.2"
+version: 0.4.0
+appVersion: "v0.4.0"
 
 home: https://github.com/cematgames/cert-manager-webhook-opentelekomcloud
 sources:
