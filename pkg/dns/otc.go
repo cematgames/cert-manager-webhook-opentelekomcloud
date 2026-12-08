@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -57,8 +58,9 @@ type dnsAPI interface {
 	GetTXT(zoneID, fqdn string) (*recordSet, error)
 	// CreateTXT creates a TXT recordset. ttl <= 0 uses the zone default.
 	CreateTXT(zoneID, fqdn string, values []string, ttl int) error
-	// UpdateTXT replaces the values of a recordset.
-	UpdateTXT(zoneID, recordSetID string, values []string) error
+	// UpdateTXT replaces all values of the TXT recordset recordSetID, whose
+	// name is fqdn. Its TTL is kept.
+	UpdateTXT(zoneID, recordSetID, fqdn string, values []string) error
 	// DeleteRecordSet deletes a recordset.
 	DeleteRecordSet(zoneID, recordSetID string) error
 }
@@ -164,7 +166,7 @@ func (o *otcDNS) GetTXT(zoneID, fqdn string) (*recordSet, error) {
 }
 
 func (o *otcDNS) CreateTXT(zoneID, fqdn string, values []string, ttl int) error {
-	opts := recordsets.CreateOpts{Name: fqdn, Type: txtRecordSetType, Records: values}
+	opts := recordsets.CreateOpts{Name: normalizeFQDN(fqdn), Type: txtRecordSetType, Records: values}
 	if ttl > 0 {
 		opts.TTL = ttl
 	}
@@ -174,12 +176,25 @@ func (o *otcDNS) CreateTXT(zoneID, fqdn string, values []string, ttl int) error 
 	return nil
 }
 
-func (o *otcDNS) UpdateTXT(zoneID, recordSetID string, values []string) error {
-	opts := recordsets.UpdateOpts{Records: values}
+func (o *otcDNS) UpdateTXT(zoneID, recordSetID, fqdn string, values []string) error {
+	opts := updateTXTOpts{Name: normalizeFQDN(fqdn), Type: txtRecordSetType, Records: values}
 	if _, err := recordsets.Update(o.client, zoneID, recordSetID, opts).Extract(); err != nil {
-		return fmt.Errorf("updating recordset %s: %w", recordSetID, classify(err))
+		return fmt.Errorf("updating TXT recordset %s (%s): %w", fqdn, recordSetID, classify(err))
 	}
 	return nil
+}
+
+// updateTXTOpts is the PUT body for a TXT recordset. The OTC API documents
+// name and type as mandatory in a PUT, but the SDK's recordsets.UpdateOpts
+// does not send them. records always replaces the whole value list.
+type updateTXTOpts struct {
+	Name    string
+	Type    string
+	Records []string
+}
+
+func (o updateTXTOpts) ToRecordSetUpdateMap() (map[string]any, error) {
+	return map[string]any{"name": o.Name, "type": o.Type, "records": o.Records}, nil
 }
 
 func (o *otcDNS) DeleteRecordSet(zoneID, recordSetID string) error {
@@ -237,13 +252,30 @@ func pickTXT(all []recordsets.RecordSet, fqdn string) (*recordSet, error) {
 	}
 }
 
+// OTC DNS error codes (from the response body) that change how an error is
+// classified. The HTTP status alone is ambiguous: flow control is a 403, and
+// "not in a steady state" is a 400 or 409.
+var dnsErrorCodeClasses = map[string]error{
+	"DNS.0014": errTransient, // flow control
+	"DNS.0209": errTransient, // zone not in a normal state
+	"DNS.0314": errTransient, // recordset not in a steady state (PENDING_*)
+	"DNS.0016": errConflict,  // record exists or conflicts
+	"DNS.0312": errConflict,  // recordset name already exists
+	"DNS.0004": errNotFound,  // no recordsets found
+	"DNS.0302": errNotFound,  // zone does not exist
+	"DNS.0313": errNotFound,  // recordset does not exist
+}
+
 // classify wraps an SDK or transport error with its error class.
 func classify(err error) error {
 	if err == nil {
 		return nil
 	}
-	if code, ok := httpStatus(err); ok {
-		switch {
+	if sdkErr, ok := findSDKError(err); ok {
+		if class, ok := dnsErrorCodeClasses[dnsErrorCode(sdkErr.Body)]; ok {
+			return fmt.Errorf("%w: %w", class, err)
+		}
+		switch code := sdkErr.Actual; {
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			return fmt.Errorf("%w: %w", errAuth, err)
 		case code == http.StatusNotFound:
@@ -262,53 +294,83 @@ func classify(err error) error {
 	return err
 }
 
-// httpStatus extracts the HTTP status code from an SDK error anywhere in
-// err's tree. It follows both Unwrap() error and Unwrap() []error, because
-// classify wraps with two %w verbs.
-func httpStatus(err error) (int, bool) {
-	if err == nil {
-		return 0, false
+// dnsErrorCode returns the OTC error code ("DNS.0312") from an error
+// response body, or "" if there is none. OTC uses {"code": …}, and some
+// services use {"error_code": …} or {"error": {"code": …}}.
+func dnsErrorCode(body []byte) string {
+	var b struct {
+		Code      string `json:"code"`
+		ErrorCode string `json:"error_code"`
+		Error     struct {
+			Code string `json:"code"`
+		} `json:"error"`
 	}
-	if code, ok := sdkStatus(err); ok {
-		return code, true
+	if json.Unmarshal(body, &b) != nil {
+		return ""
+	}
+	for _, c := range []string{b.Code, b.ErrorCode, b.Error.Code} {
+		if c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// httpStatus extracts the HTTP status code from an SDK error anywhere in
+// err's tree.
+func httpStatus(err error) (int, bool) {
+	sdkErr, ok := findSDKError(err)
+	return sdkErr.Actual, ok
+}
+
+// findSDKError returns the SDK response error anywhere in err's tree. It
+// follows both Unwrap() error and Unwrap() []error, because classify wraps
+// with two %w verbs. errors.As cannot be used: the SDK has one type per
+// status code, and they are values, not pointers.
+func findSDKError(err error) (golangsdk.ErrUnexpectedResponseCode, bool) {
+	if err == nil {
+		return golangsdk.ErrUnexpectedResponseCode{}, false
+	}
+	if e, ok := sdkResponseError(err); ok {
+		return e, true
 	}
 	switch u := err.(type) {
 	case interface{ Unwrap() error }:
-		return httpStatus(u.Unwrap())
+		return findSDKError(u.Unwrap())
 	case interface{ Unwrap() []error }:
 		for _, e := range u.Unwrap() {
-			if code, ok := httpStatus(e); ok {
-				return code, true
+			if found, ok := findSDKError(e); ok {
+				return found, true
 			}
 		}
 	}
-	return 0, false
+	return golangsdk.ErrUnexpectedResponseCode{}, false
 }
 
-func sdkStatus(e error) (int, bool) {
+func sdkResponseError(e error) (golangsdk.ErrUnexpectedResponseCode, bool) {
 	switch v := e.(type) {
 	case golangsdk.ErrDefault400:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault401:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault403:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault404:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault405:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault408:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault409:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault429:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault500:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrDefault503:
-		return v.Actual, true
+		return v.ErrUnexpectedResponseCode, true
 	case golangsdk.ErrUnexpectedResponseCode:
-		return v.Actual, true
+		return v, true
 	}
-	return 0, false
+	return golangsdk.ErrUnexpectedResponseCode{}, false
 }

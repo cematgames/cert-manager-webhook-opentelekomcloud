@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,14 +19,27 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// fakeDNS is an in-memory dnsAPI with one public zone.
+// fakeDNS is an in-memory dnsAPI with one public zone. Every call is atomic,
+// like a single OTC request.
 type fakeDNS struct {
 	mu       sync.Mutex
 	zoneName string
 	records  map[string]*recordSet // by normalized fqdn
+	ttls     map[string]int        // by normalized fqdn
 	nextID   int
 	calls    []string
 	failWith error
+
+	// hook, if set, runs before each call and can fail it. It runs without
+	// f.mu held, so it may change f through its methods.
+	hook func(call string) error
+	// afterWrite, if set, runs after each successful write with f.mu held.
+	// It simulates another writer.
+	afterWrite func(f *fakeDNS)
+	// pendingReads makes the next reads of a written recordset report
+	// PENDING_UPDATE.
+	pendingReads int
+	pending      map[string]int // remaining pending reads by normalized fqdn
 }
 
 func newFakeDNS(zoneName string) *fakeDNS {
@@ -34,9 +48,72 @@ func newFakeDNS(zoneName string) *fakeDNS {
 
 func (f *fakeDNS) record(call string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, call)
-	return f.failWith
+	failWith, hook := f.failWith, f.hook
+	f.mu.Unlock()
+	if failWith != nil {
+		return failWith
+	}
+	if hook != nil {
+		return hook(call)
+	}
+	return nil
+}
+
+// set stores a recordset directly, as if another writer had created it.
+func (f *fakeDNS) set(fqdn, status string, values ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setLocked(fqdn, status, values...)
+}
+
+func (f *fakeDNS) setLocked(fqdn, status string, values ...string) {
+	key := normalizeFQDN(fqdn)
+	if rs, ok := f.records[key]; ok {
+		rs.Records, rs.Status = slices.Clone(values), status
+		return
+	}
+	f.nextID++
+	f.records[key] = &recordSet{ID: fmt.Sprintf("rs-%d", f.nextID), Name: key, Status: status, Records: slices.Clone(values)}
+}
+
+// values returns the stored values of fqdn, or nil.
+func (f *fakeDNS) values(fqdn string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if rs, ok := f.records[normalizeFQDN(fqdn)]; ok {
+		return slices.Clone(rs.Records)
+	}
+	return nil
+}
+
+// countCalls returns how many calls start with prefix.
+func (f *fakeDNS) countCalls(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeDNS) writes() int {
+	return f.countCalls("CreateTXT") + f.countCalls("UpdateTXT") + f.countCalls("DeleteRecordSet")
+}
+
+func (f *fakeDNS) wrote(fqdn string) {
+	if f.pendingReads > 0 {
+		if f.pending == nil {
+			f.pending = map[string]int{}
+		}
+		f.pending[normalizeFQDN(fqdn)] = f.pendingReads
+	}
+	if f.afterWrite != nil {
+		f.afterWrite(f)
+	}
 }
 
 func (f *fakeDNS) FindPublicZone(name string) (zone, error) {
@@ -55,39 +132,52 @@ func (f *fakeDNS) GetTXT(_, fqdn string) (*recordSet, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	rs, ok := f.records[normalizeFQDN(fqdn)]
+	key := normalizeFQDN(fqdn)
+	rs, ok := f.records[key]
 	if !ok {
 		return nil, nil
 	}
 	cp := *rs
-	cp.Records = append([]string(nil), rs.Records...)
+	cp.Records = slices.Clone(rs.Records)
+	if f.pending[key] > 0 {
+		f.pending[key]--
+		cp.Status = "PENDING_UPDATE"
+	}
 	return &cp, nil
 }
 
-func (f *fakeDNS) CreateTXT(_, fqdn string, values []string, _ int) error {
+func (f *fakeDNS) CreateTXT(_, fqdn string, values []string, ttl int) error {
 	if err := f.record("CreateTXT " + fqdn); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.nextID++
-	f.records[normalizeFQDN(fqdn)] = &recordSet{ID: fmt.Sprintf("rs-%d", f.nextID), Name: fqdn, Records: values}
+	key := normalizeFQDN(fqdn)
+	if _, ok := f.records[key]; ok {
+		return fmt.Errorf("recordset %s exists: %w", fqdn, errConflict)
+	}
+	f.setLocked(fqdn, "ACTIVE", values...)
+	if f.ttls == nil {
+		f.ttls = map[string]int{}
+	}
+	f.ttls[key] = ttl
+	f.wrote(fqdn)
 	return nil
 }
 
-func (f *fakeDNS) UpdateTXT(_, id string, values []string) error {
-	if err := f.record("UpdateTXT " + id); err != nil {
+func (f *fakeDNS) UpdateTXT(_, id, fqdn string, values []string) error {
+	if err := f.record("UpdateTXT " + fqdn); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, rs := range f.records {
-		if rs.ID == id {
-			rs.Records = values
-			return nil
-		}
+	rs, ok := f.records[normalizeFQDN(fqdn)]
+	if !ok || rs.ID != id {
+		return fmt.Errorf("recordset %s: %w", id, errNotFound)
 	}
-	return errNotFound
+	rs.Records = slices.Clone(values)
+	f.wrote(fqdn)
+	return nil
 }
 
 func (f *fakeDNS) DeleteRecordSet(_, id string) error {
@@ -99,10 +189,11 @@ func (f *fakeDNS) DeleteRecordSet(_, id string) error {
 	for k, rs := range f.records {
 		if rs.ID == id {
 			delete(f.records, k)
+			f.wrote(k)
 			return nil
 		}
 	}
-	return errNotFound
+	return fmt.Errorf("recordset %s: %w", id, errNotFound)
 }
 
 // factoryCall records what the solver passed to the dnsAPI factory.
@@ -154,6 +245,7 @@ func newTestSolver(t *testing.T, factory *recordingFactory) (*OpenTelekomCloudDN
 	)
 	s := NewOpenTelekomCloudDNSProviderSolver(context.Background())
 	s.newDNSAPI = factory.build
+	s.retry = fastRetry
 	stop := make(chan struct{})
 	if err := s.initialize(client, stop); err != nil {
 		t.Fatal(err)

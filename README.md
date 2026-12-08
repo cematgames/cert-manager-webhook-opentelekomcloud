@@ -156,6 +156,8 @@ spec:
   if you don't need it**, it is only serialized when it has a value
 - `accessKeySecretRef` and `secretKeySecretRef`, required, each with a non-empty `name` and `key`. The Secret name should match
   chart parameter `credentialsSecretRef` (default `cert-manager-webhook-opentelekomcloud-creds`)
+- `ttl`, optional, the TTL in seconds of the TXT recordsets the webhook creates. Defaults to `300` (OTC's default),
+  allowed range `1`–`86400`. A recordset that already exists keeps its TTL
 - Unknown fields in `config` are rejected, so a typo fails the challenge with a clear error instead of being ignored
 
 Deploy the manifest above with `kubectl`.
@@ -285,6 +287,7 @@ type OpenTelekomCloudDNSProviderConfig struct {
 	ProjectName        string                    `json:"projectName,omitempty"`
 	AccessKeySecretRef *corev1.SecretKeySelector `json:"accessKeySecretRef,omitempty"`
 	SecretKeySecretRef *corev1.SecretKeySelector `json:"secretKeySecretRef,omitempty"`
+	TTL                int                       `json:"ttl,omitempty"`
 }
 ```
 

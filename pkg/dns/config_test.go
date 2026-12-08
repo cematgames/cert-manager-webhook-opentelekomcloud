@@ -79,6 +79,7 @@ func TestParseConfig(t *testing.T) {
 		wantErr     []string // substrings that must all appear in the error
 		wantRegion  string
 		wantProject string
+		wantTTL     int // 0: DefaultTTL
 	}{
 		{name: "nil config", cfg: nil, wantErr: []string{"solver config is missing"}},
 		{name: "empty raw", cfg: rawJSON(""), wantErr: []string{"solver config is missing"}},
@@ -133,6 +134,14 @@ func TestParseConfig(t *testing.T) {
 			cfg:        rawJSON(`{"region":"eu-de","projectName":"  ",` + validRefs + `}`),
 			wantRegion: "eu-de", wantProject: "eu-de_env",
 		},
+		{name: "ttl is set", cfg: rawJSON(`{"ttl":60,` + validRefs + `}`), wantRegion: "eu-de", wantTTL: 60},
+		{name: "ttl minimum", cfg: rawJSON(`{"ttl":1,` + validRefs + `}`), wantRegion: "eu-de", wantTTL: 1},
+		{name: "ttl maximum", cfg: rawJSON(`{"ttl":86400,` + validRefs + `}`), wantRegion: "eu-de", wantTTL: 86400},
+		{name: "ttl zero means default", cfg: rawJSON(`{"ttl":0,` + validRefs + `}`), wantRegion: "eu-de"},
+		{name: "ttl negative", cfg: rawJSON(`{"ttl":-5,` + validRefs + `}`), wantErr: []string{"ttl -5 is out of range [1, 86400]"}},
+		{name: "ttl too large", cfg: rawJSON(`{"ttl":86401,` + validRefs + `}`), wantErr: []string{"ttl 86401 is out of range"}},
+		{name: "ttl as string", cfg: rawJSON(`{"ttl":"60",` + validRefs + `}`), wantErr: []string{"decoding solver config"}},
+		{name: "ttl as fraction", cfg: rawJSON(`{"ttl":1.5,` + validRefs + `}`), wantErr: []string{"decoding solver config"}},
 		{
 			name:       "no projectName anywhere",
 			cfg:        rawJSON(`{"region":"eu-de",` + validRefs + `}`),
@@ -164,6 +173,13 @@ func TestParseConfig(t *testing.T) {
 			}
 			if got.ProjectName != tt.wantProject {
 				t.Errorf("ProjectName = %q, want %q", got.ProjectName, tt.wantProject)
+			}
+			wantTTL := tt.wantTTL
+			if wantTTL == 0 {
+				wantTTL = DefaultTTL
+			}
+			if got.TTL != wantTTL {
+				t.Errorf("TTL = %d, want %d", got.TTL, wantTTL)
 			}
 			if got.AccessKeySecretRef == nil || got.AccessKeySecretRef.Key != "accessKey" ||
 				got.SecretKeySecretRef == nil || got.SecretKeySecretRef.Key != "secretKey" {

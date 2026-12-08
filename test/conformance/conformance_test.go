@@ -41,10 +41,9 @@ func TestRunsSuite(t *testing.T) {
 		acmetest.SetAllowAmbientCredentials(false),
 		acmetest.SetManifestPath("../../testdata/opentelekomcloud"),
 
-		// TODO(phase 4): enable strict mode. The current Present/CleanUp replace or
-		// delete the whole recordset instead of adding/removing a single value
-		// (findings F2/F3), so Extended/DeleteOneRetainsOthers would fail.
-		acmetest.SetStrict(false),
+		// Strict mode runs the extended tests, e.g. that cleaning up one value
+		// keeps the other values of the same name.
+		acmetest.SetStrict(true),
 	)
 
 	fixture.RunConformance(t)

@@ -32,10 +32,23 @@ type OpenTelekomCloudDNSProviderConfig struct {
 	AccessKeySecretRef *corev1.SecretKeySelector `json:"accessKeySecretRef,omitempty"`
 	// SecretKeySecretRef references the Secret key holding the secret key. Required.
 	SecretKeySecretRef *corev1.SecretKeySelector `json:"secretKeySecretRef,omitempty"`
+	// TTL is the TTL in seconds of TXT recordsets that the webhook creates.
+	// Optional, defaults to DefaultTTL. Recordsets that already exist keep
+	// their TTL.
+	TTL int `json:"ttl,omitempty"`
 }
 
 // DefaultRegion is used when the solver config does not set a region.
 const DefaultRegion = "eu-de"
+
+// TTL bounds for created TXT recordsets, in seconds. DefaultTTL is OTC's own
+// default. OTC documents 1 as the minimum; lower TTLs make stale challenge
+// values expire sooner but are not verified on OTC public zones yet.
+const (
+	DefaultTTL = 300
+	MinTTL     = 1
+	MaxTTL     = 86400
+)
 
 // regionIdentityEndpoints lists the supported regions and their IAM endpoints.
 // The IAM endpoint is never built from user input. Only regions with verified
@@ -89,6 +102,9 @@ func ParseConfig(cfgJSON *extapi.JSON) (OpenTelekomCloudDNSProviderConfig, error
 		cfg.Region = DefaultRegion
 	}
 	cfg.ProjectName = ResolveProjectName(cfg)
+	if cfg.TTL == 0 {
+		cfg.TTL = DefaultTTL
+	}
 
 	if err := cfg.validate(); err != nil {
 		return cfg, fmt.Errorf("invalid solver config: %w", err)
@@ -105,6 +121,9 @@ func (c OpenTelekomCloudDNSProviderConfig) validate() error {
 		validateSecretRef("accessKeySecretRef", c.AccessKeySecretRef),
 		validateSecretRef("secretKeySecretRef", c.SecretKeySecretRef),
 	)
+	if c.TTL < MinTTL || c.TTL > MaxTTL {
+		errs = append(errs, fmt.Errorf("ttl %d is out of range [%d, %d]", c.TTL, MinTTL, MaxTTL))
+	}
 	return errors.Join(errs...)
 }
 

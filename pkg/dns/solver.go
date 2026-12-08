@@ -2,10 +2,7 @@ package dns
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
@@ -18,9 +15,11 @@ const (
 	solverReferenceName = "opentelekomcloud"
 
 	// operationTimeout bounds one Present or CleanUp call, including reading
-	// the Secret and all OTC requests. It stays below the default pod
-	// terminationGracePeriodSeconds (30s), so an operation that is in flight
-	// when the pod is stopped can finish.
+	// the Secret, all OTC requests, retries and waiting for a PENDING_*
+	// recordset. It stays below the default pod terminationGracePeriodSeconds
+	// (30s), so an operation that is in flight when the pod is stopped can
+	// finish. An operation that runs out of time returns an error, and
+	// cert-manager calls it again; Present and CleanUp are idempotent.
 	operationTimeout = 25 * time.Second
 )
 
@@ -38,6 +37,10 @@ type OpenTelekomCloudDNSProviderSolver struct {
 
 	k8sClient kubernetes.Interface
 	newDNSAPI dnsAPIFactory
+
+	// locks serialises operations on the same TXT recordset (decision D1).
+	locks keyedMutex
+	retry retryPolicy
 }
 
 // NewOpenTelekomCloudDNSProviderSolver returns a solver. Cancelling ctx, or
@@ -48,6 +51,7 @@ func NewOpenTelekomCloudDNSProviderSolver(ctx context.Context) *OpenTelekomCloud
 		ctx:       ctx,
 		cancel:    cancel,
 		newDNSAPI: newOTCDNSAPI,
+		retry:     defaultRetryPolicy,
 	}
 }
 
@@ -87,58 +91,39 @@ func (s *OpenTelekomCloudDNSProviderSolver) initialize(client kubernetes.Interfa
 	return nil
 }
 
-// Present creates the TXT record for the challenge.
-// It must tolerate being called several times with the same value.
+// Present adds the challenge's value to the TXT recordset of
+// ch.ResolvedFQDN, creating the recordset if needed. Other values are kept.
+// Calling it again with the same value is a no-op.
 func (s *OpenTelekomCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
-	return s.run(ch, "present", func(api dnsAPI) error {
+	return s.run(ch, "present", func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error {
 		z, err := api.FindPublicZone(ch.ResolvedZone)
 		if err != nil {
 			return err
 		}
-		rs, err := api.GetTXT(z.ID, ch.ResolvedFQDN)
-		if err != nil {
-			return err
-		}
-		value := quoteTXT(ch.Key)
-		if rs == nil {
-			return api.CreateTXT(z.ID, ch.ResolvedFQDN, []string{value}, 0)
-		}
-		// TODO(phase 4): add the value to the existing ones instead of
-		// replacing them (F2).
-		return api.UpdateTXT(z.ID, rs.ID, []string{value})
+		return s.changeTXT(ctx, api, z.ID, ch.ResolvedFQDN, cfg.TTL, addTXT(ch.Key))
 	})
 }
 
-// CleanUp removes the TXT record for the challenge. If several values exist
-// for the same name, only the challenge's own value should be removed.
+// CleanUp removes the challenge's value from the TXT recordset of
+// ch.ResolvedFQDN and keeps the other values. It deletes the recordset only
+// when no value is left. Calling it again is a no-op.
 func (s *OpenTelekomCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
-	return s.run(ch, "cleanup", func(api dnsAPI) error {
+	return s.run(ch, "cleanup", func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error {
 		z, err := api.FindPublicZone(ch.ResolvedZone)
 		if err != nil {
 			return err
 		}
-		rs, err := api.GetTXT(z.ID, ch.ResolvedFQDN)
-		if err != nil {
-			return err
-		}
-		if rs == nil {
-			klog.V(4).InfoS("no TXT recordset to clean up", "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone)
-			return nil
-		}
-		// TODO(phase 4): remove only this challenge's value and keep the
-		// others (F3).
-		err = api.DeleteRecordSet(z.ID, rs.ID)
-		if errors.Is(err, errNotFound) {
-			return nil
-		}
-		return err
+		return s.changeTXT(ctx, api, z.ID, ch.ResolvedFQDN, cfg.TTL, removeTXT(ch.Key))
 	})
 }
+
+// operation is one challenge operation, run with an OTC client built for it.
+type operation func(ctx context.Context, api dnsAPI, cfg OpenTelekomCloudDNSProviderConfig) error
 
 // run performs one challenge operation: it parses the config, reads the
 // issuer's credentials, builds an OTC client for this operation only, and
 // calls fn. Returned errors and log lines never contain the credentials.
-func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, action string, fn func(dnsAPI) error) error {
+func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, action string, fn operation) error {
 	logger := klog.Background().WithValues(
 		"action", action, "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone, "uid", ch.UID)
 
@@ -155,6 +140,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 	// operation half-way. The timeout still bounds it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), operationTimeout)
 	defer cancel()
+	ctx = klog.NewContext(ctx, logger)
 
 	logger.Info("starting challenge operation")
 
@@ -172,7 +158,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 		if err != nil {
 			return err
 		}
-		return fn(api)
+		return fn(ctx, api, cfg)
 	}()
 	if err != nil {
 		err = creds.redact(fmt.Errorf("%s %s in zone %s: %w", action, ch.ResolvedFQDN, ch.ResolvedZone, err))
@@ -182,12 +168,4 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 
 	logger.Info("completed challenge operation")
 	return nil
-}
-
-// quoteTXT returns value as a quoted TXT string, as OTC expects.
-func quoteTXT(value string) string {
-	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
-		return value
-	}
-	return strconv.Quote(value)
 }
