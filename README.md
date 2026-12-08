@@ -295,17 +295,11 @@ Consequently, you might need to change the chart template values so they acknowl
 
 #### Secrets
 
-If you need to extend the secrets & credentials of the solver, you should extend struct `OpenTelekomCloudDNSProviderSecrets`
-which can be found in [config.go](pkg%2Fdns%2Fconfig.go):
-
-```go
-type OpenTelekomCloudDNSProviderSecrets struct {
-	AccessKey string `env:"OS_ACCESS_KEY,required"`
-	SecretKey string `env:"OS_SECRET_KEY,required"`
-}
-```
-
-Consequently, you might need to change the chart template values so they acknowledge and use the new parameters in the manifests.
+The webhook never reads credentials from its own environment. For every challenge it reads the access and secret keys
+from the Kubernetes Secret referenced by the issuer (`accessKeySecretRef`, `secretKeySecretRef`) in the challenge's
+resource namespace, and builds an OTC client for that challenge only. Issuers with different credentials never share a
+client. The keys stay in memory and are redacted from errors and logs. See
+[credentials.go](pkg%2Fdns%2Fcredentials.go).
 
 > [!TIP]
 > Access & Secret keys are enough to create an Open Telekom Cloud Provider Client and a DNS Service Client. User, Password,
@@ -320,7 +314,9 @@ when used with cert-manager.
 $ OS_ACCESS_KEY={AccessKey} OS_SECRET_KEY={SecretKey} TEST_ZONE_NAME=example.com. make test-conformance
 ```
 > [!NOTE]
-> Fill in the values of `OS_ACCESS_KEY` and `OS_SECRET_KEY`. Replace `example.com.` with your own (sub)domain.
+> Fill in the values of `OS_ACCESS_KEY` and `OS_SECRET_KEY`: the target writes them into a temporary, gitignored Secret
+> manifest in `testdata/opentelekomcloud/`, which the suite applies, and removes it afterwards. The webhook does not read
+> these variables itself. Replace `example.com.` with your own (sub)domain.
 > Make sure not to forget the trailing `.` in the `TEST_ZONE_NAME` value. You can omit any variable already defined
 > in your session's environment variables. Use a disposable test zone only. The suite is behind the `conformance`
 > build tag and downloads envtest binaries via `setup-envtest`; `make test` runs only the offline unit tests.

@@ -5,6 +5,12 @@ run:
     - conformance
 
 linters:
+  exclusions:
+    rules:
+      # Tests use fake access/secret keys on purpose.
+      - path: _test\.go
+        linters: [gosec]
+        text: G101
   default: none
   enable:
     - errcheck

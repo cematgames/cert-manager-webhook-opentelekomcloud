@@ -2,169 +2,192 @@ package dns
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
-	golangsdk "github.com/opentelekomcloud/gophertelekomcloud"
-	"github.com/opentelekomcloud/gophertelekomcloud/openstack/dns/v2/recordsets"
-	"github.com/pkg/errors"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 )
 
 const (
-	solverReferenceName string = "opentelekomcloud"
-	verbosity                  = klog.Level(4)
+	solverReferenceName = "opentelekomcloud"
+
+	// operationTimeout bounds one Present or CleanUp call, including reading
+	// the Secret and all OTC requests. It stays below the default pod
+	// terminationGracePeriodSeconds (30s), so an operation that is in flight
+	// when the pod is stopped can finish.
+	operationTimeout = 25 * time.Second
 )
 
-// OpenTelekomCloudDNSProviderSolver implements the provider-specific logic needed to
-// 'present' an ACME challenge TXT record for your own DNS provider.
-// To do so, it must implement the `github.com/cert-manager/cert-manager/pkg/acme/webhook.Solver`
-// interface.
+// OpenTelekomCloudDNSProviderSolver implements the cert-manager webhook
+// Solver interface for Open Telekom Cloud DNS.
+//
+// The solver holds no OTC client or credentials. Every Present and CleanUp
+// reads the issuer's Secret and builds its own client, so issuers with
+// different credentials never share a client.
 type OpenTelekomCloudDNSProviderSolver struct {
-	context   context.Context
-	name      string
-	k8sClient *kubernetes.Clientset
-	dnsClient *golangsdk.ServiceClient
+	// ctx is cancelled when the webhook stops. New operations are refused
+	// after that. Operations already running are not cancelled by it.
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	k8sClient kubernetes.Interface
+	newDNSAPI dnsAPIFactory
 }
 
-// NewOpenTelekomCloudDNSProviderSolver returns a solver that uses ctx for OTC API calls.
+// NewOpenTelekomCloudDNSProviderSolver returns a solver. Cancelling ctx, or
+// stopping the webhook, makes it refuse new operations.
 func NewOpenTelekomCloudDNSProviderSolver(ctx context.Context) *OpenTelekomCloudDNSProviderSolver {
+	ctx, cancel := context.WithCancel(ctx)
 	return &OpenTelekomCloudDNSProviderSolver{
-		context: ctx,
-		name:    solverReferenceName,
+		ctx:       ctx,
+		cancel:    cancel,
+		newDNSAPI: newOTCDNSAPI,
 	}
 }
 
 // Name is used as the name for this DNS solver when referencing it on the ACME
 // Issuer resource.
-// This should be unique **within the group name**, i.e. you can have two
-// solvers configured with the same Name() **so long as they do not co-exist
-// within a single webhook deployment**.
-// For example, `cloudflare` may be used as the name of a solver.
 func (s *OpenTelekomCloudDNSProviderSolver) Name() string {
-	return s.name
+	return solverReferenceName
 }
 
-// Present is responsible for actually presenting the DNS record with the
-// DNS provider.
-// This method should tolerate being called multiple times with the same value.
-// cert-manager itself will later perform a self check to ensure that the
-// solver has correctly configured the DNS provider.
-func (s *OpenTelekomCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
-	klog.InfoS("starting challenge request present", "dnsName", ch.DNSName, "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	err := s.setOpenTelekomCloudDNSServiceClient(ch)
-	if err != nil {
-		return errors.Wrap(err, "present failed")
-	}
-
-	zone, err := s.getResolvedZone(ch)
-	if err != nil {
-		return errors.Wrap(err, "present failed")
-	}
-
-	recordSets, err := s.getTxtRecordSetsByZone(ch, zone)
-	if err != nil {
-		return errors.Wrap(err, "present failed")
-	}
-
-	if len(recordSets) > 0 {
-		var updateOpts recordsets.UpdateOpts
-		updateOpts.Records = []string{getQuotedString(ch.Key)}
-
-		_, err = recordsets.Update(s.dnsClient, zone.ID, recordSets[0].ID, updateOpts).Extract()
-		if err != nil {
-			return errors.Wrap(err, "present failed")
-		}
-
-		return nil
-	}
-
-	var createOpts recordsets.CreateOpts
-	createOpts.Name = ch.ResolvedFQDN
-	createOpts.Type = txtRecordSetType
-	createOpts.Records = []string{getQuotedString(ch.Key)}
-
-	_, err = recordsets.Create(s.dnsClient, zone.ID, createOpts).Extract()
-	if err != nil {
-		return errors.Wrap(err, "present failed")
-	}
-
-	klog.InfoS("completed challenge request present", "dnsName", ch.DNSName, "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	return nil
-}
-
-// CleanUp should delete the relevant TXT record from the DNS provider console.
-// If multiple TXT records exist with the same record name (e.g.
-// _acme-challenge.example.com) then **only** the record with the same `key`
-// value provided on the ChallengeRequest should be cleaned up.
-// This is in order to facilitate multiple DNS validations for the same domain
-// concurrently.
-func (s *OpenTelekomCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
-	klog.InfoS("starting challenge request cleanup", "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	err := s.setOpenTelekomCloudDNSServiceClient(ch)
-	if err != nil {
-		return errors.Wrap(err, "clean up failed")
-	}
-
-	zone, err := s.getResolvedZone(ch)
-	if err != nil {
-		return errors.Wrap(err, "clean up failed")
-	}
-
-	recordSets, err := s.getTxtRecordSetsByZone(ch, zone)
-	if err != nil {
-		return errors.Wrap(err, "clean up failed")
-	}
-
-	if len(recordSets) == 0 {
-		klog.V(verbosity).Info(
-			fmt.Sprintf("clean up skipped: found 0 recordsets matching %s in zone %s",
-				ch.ResolvedFQDN,
-				ch.ResolvedZone),
-		)
-
-		return nil
-	}
-
-	err = recordsets.Delete(s.dnsClient, zone.ID, recordSets[0].ID).ExtractErr()
-	if err != nil {
-		return errors.Wrap(err, "clean up failed")
-	}
-
-	klog.InfoS("completed challenge request cleanup", "zone", ch.ResolvedZone, "fqdn", ch.ResolvedFQDN)
-	return nil
-}
-
-// Initialize will be called when the webhook first starts.
-// This method can be used to instantiate the webhook, i.e. initialising
-// connections or warming up caches.
-// Typically, the kubeClientConfig parameter is used to build a Kubernetes
-// client that can be used to fetch resources from the Kubernetes API, e.g.
-// Secret resources containing credentials used to authenticate with DNS
-// provider accounts.
-// The stopCh can be used to handle early termination of the webhook, in cases
-// where a SIGTERM or similar signal is sent to the webhook process.
+// Initialize is called once when the webhook starts. It creates the
+// Kubernetes client used to read credential Secrets, and stops accepting new
+// operations when stopCh is closed.
 func (s *OpenTelekomCloudDNSProviderSolver) Initialize(kubeClientConfig *rest.Config, stopCh <-chan struct{}) error {
-	klog.V(verbosity).Info(fmt.Sprintf("initializing cert-manager-webhook-%s", solverReferenceName))
-	initializeErr := fmt.Errorf("initializing cert-manager-webhook-%s failed", solverReferenceName)
-
-	select {
-	case <-s.context.Done():
-		return s.context.Err()
-	case <-stopCh:
-		return errors.Wrap(fmt.Errorf("early termination signal"), initializeErr.Error())
-	default:
-	}
-
 	client, err := kubernetes.NewForConfig(kubeClientConfig)
 	if err != nil {
-		return errors.Wrap(err, initializeErr.Error())
+		return fmt.Errorf("initializing %s solver: creating kubernetes client: %w", solverReferenceName, err)
 	}
+	return s.initialize(client, stopCh)
+}
 
+func (s *OpenTelekomCloudDNSProviderSolver) initialize(client kubernetes.Interface, stopCh <-chan struct{}) error {
+	if err := s.ctx.Err(); err != nil {
+		return fmt.Errorf("initializing %s solver: %w", solverReferenceName, err)
+	}
 	s.k8sClient = client
 
-	klog.V(verbosity).Info(fmt.Sprintf("initialized cert-manager-webhook-%s", solverReferenceName))
+	go func() {
+		select {
+		case <-stopCh:
+			klog.InfoS("stop signal received, refusing new challenge operations")
+			s.cancel()
+		case <-s.ctx.Done():
+		}
+	}()
+
+	klog.InfoS("initialized solver", "solver", solverReferenceName)
 	return nil
+}
+
+// Present creates the TXT record for the challenge.
+// It must tolerate being called several times with the same value.
+func (s *OpenTelekomCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) error {
+	return s.run(ch, "present", func(api dnsAPI) error {
+		z, err := api.FindPublicZone(ch.ResolvedZone)
+		if err != nil {
+			return err
+		}
+		rs, err := api.GetTXT(z.ID, ch.ResolvedFQDN)
+		if err != nil {
+			return err
+		}
+		value := quoteTXT(ch.Key)
+		if rs == nil {
+			return api.CreateTXT(z.ID, ch.ResolvedFQDN, []string{value}, 0)
+		}
+		// TODO(phase 4): add the value to the existing ones instead of
+		// replacing them (F2).
+		return api.UpdateTXT(z.ID, rs.ID, []string{value})
+	})
+}
+
+// CleanUp removes the TXT record for the challenge. If several values exist
+// for the same name, only the challenge's own value should be removed.
+func (s *OpenTelekomCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
+	return s.run(ch, "cleanup", func(api dnsAPI) error {
+		z, err := api.FindPublicZone(ch.ResolvedZone)
+		if err != nil {
+			return err
+		}
+		rs, err := api.GetTXT(z.ID, ch.ResolvedFQDN)
+		if err != nil {
+			return err
+		}
+		if rs == nil {
+			klog.V(4).InfoS("no TXT recordset to clean up", "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone)
+			return nil
+		}
+		// TODO(phase 4): remove only this challenge's value and keep the
+		// others (F3).
+		err = api.DeleteRecordSet(z.ID, rs.ID)
+		if errors.Is(err, errNotFound) {
+			return nil
+		}
+		return err
+	})
+}
+
+// run performs one challenge operation: it parses the config, reads the
+// issuer's credentials, builds an OTC client for this operation only, and
+// calls fn. Returned errors and log lines never contain the credentials.
+func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, action string, fn func(dnsAPI) error) error {
+	logger := klog.Background().WithValues(
+		"action", action, "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone, "uid", ch.UID)
+
+	if s.ctx.Err() != nil {
+		err := fmt.Errorf("%s %s: webhook is shutting down", action, ch.ResolvedFQDN)
+		logger.Error(err, "challenge operation refused")
+		return err
+	}
+	if s.k8sClient == nil {
+		return fmt.Errorf("%s %s: solver is not initialized", action, ch.ResolvedFQDN)
+	}
+
+	// Detach from s.ctx so that stopping the webhook does not abort an
+	// operation half-way. The timeout still bounds it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), operationTimeout)
+	defer cancel()
+
+	logger.Info("starting challenge operation")
+
+	var creds credentials
+	err := func() error {
+		cfg, err := ParseConfig(ch.Config)
+		if err != nil {
+			return err
+		}
+		creds, err = loadCredentials(ctx, s.k8sClient, ch.ResourceNamespace, cfg)
+		if err != nil {
+			return err
+		}
+		api, err := s.newDNSAPI(ctx, cfg, creds)
+		if err != nil {
+			return err
+		}
+		return fn(api)
+	}()
+	if err != nil {
+		err = creds.redact(fmt.Errorf("%s %s in zone %s: %w", action, ch.ResolvedFQDN, ch.ResolvedZone, err))
+		logger.Error(err, "challenge operation failed")
+		return err
+	}
+
+	logger.Info("completed challenge operation")
+	return nil
+}
+
+// quoteTXT returns value as a quoted TXT string, as OTC expects.
+func quoteTXT(value string) string {
+	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		return value
+	}
+	return strconv.Quote(value)
 }

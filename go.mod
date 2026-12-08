@@ -6,7 +6,6 @@ require (
 	github.com/caarlos0/env/v11 v11.4.1
 	github.com/cert-manager/cert-manager v1.21.2
 	github.com/opentelekomcloud/gophertelekomcloud v0.9.9
-	github.com/pkg/errors v0.9.1
 	k8s.io/api v0.37.1
 	k8s.io/apiextensions-apiserver v0.37.1
 	k8s.io/apimachinery v0.37.1

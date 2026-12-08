@@ -31,6 +31,9 @@ SETUP_ENVTEST := $(TOOLS_BIN)/setup-envtest
 
 # Disposable OTC DNS zone for the conformance suite, e.g. "example.com.".
 TEST_ZONE_NAME ?=
+# Secret generated for the conformance suite; its name must match testdata/opentelekomcloud/config.json.
+CONFORMANCE_SECRET_NAME := cert-manager-webhook-opentelekomcloud-creds
+CONFORMANCE_SECRET_FILE := testdata/opentelekomcloud/secret.generated.yaml
 
 .DEFAULT_GOAL := build
 
@@ -53,9 +56,16 @@ vuln: $(GOVULNCHECK) ## Scan for known vulnerabilities
 	$(GOVULNCHECK) ./...
 
 .PHONY: test-conformance
-test-conformance: $(SETUP_ENVTEST) ## Run cert-manager conformance against a real OTC zone (needs TEST_ZONE_NAME + credentials secret)
+test-conformance: $(SETUP_ENVTEST) ## Run cert-manager conformance against a real OTC zone (needs TEST_ZONE_NAME, OS_ACCESS_KEY, OS_SECRET_KEY)
 	@test -n "$(TEST_ZONE_NAME)" || { echo "TEST_ZONE_NAME is required (disposable zone only)"; exit 1; }
-	@assets="$$($(SETUP_ENVTEST) use -p path --bin-dir $(CURDIR)/_test/envtest $(ENVTEST_K8S_VERSION))" && \
+	@test -n "$$OS_ACCESS_KEY" && test -n "$$OS_SECRET_KEY" || { echo "OS_ACCESS_KEY and OS_SECRET_KEY are required"; exit 1; }
+	@# The suite applies every YAML file in the manifest dir to its test API server. The webhook reads the
+	@# credentials from this Secret, as in production. The file is gitignored and removed after the run.
+	@umask 077 && printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\ntype: Opaque\ndata:\n  accessKey: %s\n  secretKey: %s\n' \
+		"$(CONFORMANCE_SECRET_NAME)" "$$(printf %s "$$OS_ACCESS_KEY" | base64 | tr -d '\n')" "$$(printf %s "$$OS_SECRET_KEY" | base64 | tr -d '\n')" \
+		> $(CONFORMANCE_SECRET_FILE)
+	@trap 'rm -f $(CONFORMANCE_SECRET_FILE)' EXIT; \
+	assets="$$($(SETUP_ENVTEST) use -p path --bin-dir $(CURDIR)/_test/envtest $(ENVTEST_K8S_VERSION))" && \
 	TEST_ASSET_ETCD="$$assets/etcd" \
 	TEST_ASSET_KUBE_APISERVER="$$assets/kube-apiserver" \
 	TEST_ASSET_KUBECTL="$$assets/kubectl" \
