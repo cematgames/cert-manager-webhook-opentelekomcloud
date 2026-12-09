@@ -62,6 +62,7 @@ vuln: $(GOVULNCHECK) ## Scan for known vulnerabilities
 .PHONY: test-integration
 test-integration: | $(OUT) ## Run integration tests against a real OTC zone (needs TEST_ZONE_NAME, OS_ACCESS_KEY, OS_SECRET_KEY)
 	@test -n "$(TEST_ZONE_NAME)" || { echo "TEST_ZONE_NAME is required (disposable zone only)"; exit 1; }
+	@case "$(TEST_ZONE_NAME)" in *.) ;; *) echo "TEST_ZONE_NAME must end with a dot, e.g. $(TEST_ZONE_NAME)."; exit 1;; esac
 	@test -n "$$OS_ACCESS_KEY" && test -n "$$OS_SECRET_KEY" || { echo "OS_ACCESS_KEY and OS_SECRET_KEY are required"; exit 1; }
 	set -o pipefail; TEST_ZONE_NAME="$(TEST_ZONE_NAME)" \
 	$(GO) test -tags integration -count=1 -v -timeout 30m -run '^TestIntegration' ./pkg/dns/ 2>&1 | tee $(OUT)/integration.log
@@ -70,6 +71,7 @@ test-integration: | $(OUT) ## Run integration tests against a real OTC zone (nee
 .PHONY: test-conformance
 test-conformance: $(SETUP_ENVTEST) ## Run cert-manager conformance against a real OTC zone (needs TEST_ZONE_NAME, OS_ACCESS_KEY, OS_SECRET_KEY)
 	@test -n "$(TEST_ZONE_NAME)" || { echo "TEST_ZONE_NAME is required (disposable zone only)"; exit 1; }
+	@case "$(TEST_ZONE_NAME)" in *.) ;; *) echo "TEST_ZONE_NAME must end with a dot, e.g. $(TEST_ZONE_NAME)."; exit 1;; esac
 	@test -n "$$OS_ACCESS_KEY" && test -n "$$OS_SECRET_KEY" || { echo "OS_ACCESS_KEY and OS_SECRET_KEY are required"; exit 1; }
 	@# The suite applies every YAML file in the manifest dir to its test API server. The webhook reads the
 	@# credentials from this Secret, as in production. The file is gitignored and removed after the run.

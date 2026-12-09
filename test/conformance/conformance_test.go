@@ -11,6 +11,7 @@ package conformance
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	acmetest "github.com/cert-manager/cert-manager/test/acme"
@@ -31,6 +32,9 @@ func TestRunsSuite(t *testing.T) {
 	zone := os.Getenv("TEST_ZONE_NAME")
 	if zone == "" {
 		t.Fatal("TEST_ZONE_NAME must be set to a disposable test zone (e.g. example.com.)")
+	}
+	if !strings.HasSuffix(zone, ".") {
+		t.Fatalf("TEST_ZONE_NAME %q must be fully qualified, with a trailing dot (e.g. %s.)", zone, zone)
 	}
 
 	// The manifest path should contain a file named config.json that is a

@@ -487,13 +487,7 @@ func TestRefusesNewOperationsAfterStop(t *testing.T) {
 	s, stop := newTestSolver(t, factory)
 	close(stop)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for s.ctx.Err() == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("solver did not react to the stop signal")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitStopped(t, s)
 
 	err := s.Present(challenge("cert-manager", "creds", "k"))
 	if err == nil || !strings.Contains(err.Error(), "shutting down") {
@@ -501,6 +495,52 @@ func TestRefusesNewOperationsAfterStop(t *testing.T) {
 	}
 	if len(factory.calls) != 0 {
 		t.Fatal("no OTC client may be built after stop")
+	}
+}
+
+// cert-manager's conformance suite initializes the same solver once per
+// sub-suite and closes the previous stop channel in between.
+func TestInitializeAgainAfterStop(t *testing.T) {
+	factory := &recordingFactory{api: newFakeDNS("example.com.")}
+	s, stop := newTestSolver(t, factory)
+	close(stop)
+	waitStopped(t, s)
+
+	stop2 := make(chan struct{})
+	defer close(stop2)
+	if err := s.initialize(fake.NewClientset(
+		secret("cert-manager", "creds", map[string]string{"accessKey": testAK, "secretKey": testSK}),
+	), stop2); err != nil {
+		t.Fatalf("initialize() after stop = %v", err)
+	}
+	if err := s.Present(challenge("cert-manager", "creds", "k")); err != nil {
+		t.Fatalf("Present() after initializing again = %v", err)
+	}
+}
+
+func TestInitializeRefusedAfterCancel(t *testing.T) {
+	s := NewOpenTelekomCloudDNSProviderSolver(context.Background())
+	s.cancel()
+	if err := s.initialize(fake.NewClientset(), make(chan struct{})); err == nil {
+		t.Fatal("initialize() after the solver's context ended must fail")
+	}
+}
+
+// waitStopped waits until the solver has reacted to its stop channel.
+func waitStopped(t *testing.T, s *OpenTelekomCloudDNSProviderSolver) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.RLock()
+		stopped := s.active.Err() != nil
+		s.mu.RUnlock()
+		if stopped {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("solver did not react to the stop signal")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

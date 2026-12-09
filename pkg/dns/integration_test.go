@@ -10,7 +10,9 @@
 // (default ns1.open-telekom-cloud.com:53).
 //
 // Every test works on its own random name below the zone and deletes it
-// afterwards. Results that are measurements, not pass/fail checks, are logged
+// afterwards, except TestIntegrationExistingRecordRetained: it uses a
+// recordset you create by hand, skips when it is missing, and leaves its
+// values as they were. Results that are measurements, not pass/fail checks, are logged
 // with a "RESULT" prefix.
 package dns
 
@@ -18,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,9 +32,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	"github.com/cert-manager/cert-manager/pkg/issuer/acme/dns/util"
 	mdns "github.com/miekg/dns"
 	"github.com/opentelekomcloud/gophertelekomcloud/openstack/dns/v2/recordsets"
+	corev1 "k8s.io/api/core/v1"
+	extapi "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 type integrationEnv struct {
@@ -55,6 +62,9 @@ func loadIntegrationEnv(t *testing.T) integrationEnv {
 	}
 	if env.creds.accessKey == "" || env.creds.secretKey == "" || env.zone == "" {
 		t.Fatal("OS_ACCESS_KEY, OS_SECRET_KEY and TEST_ZONE_NAME must be set (disposable zone only)")
+	}
+	if !strings.HasSuffix(env.zone, ".") {
+		t.Fatalf("TEST_ZONE_NAME %q must be fully qualified, with a trailing dot (e.g. %s.)", env.zone, env.zone)
 	}
 	if env.cfg.Region == "" {
 		env.cfg.Region = DefaultRegion
@@ -406,4 +416,151 @@ func naiveAdd(ctx context.Context, api dnsAPI, zoneID, fqdn, key string) error {
 			return err
 		}
 	}
+}
+
+// existingRecordPrefix is the name, below the test zone, of a TXT recordset
+// that you create by hand before the run (console, Terraform, CLI). The test
+// never creates, changes or deletes its existing values.
+const existingRecordPrefix = "cert-manager-dns01-existing"
+
+// The manual counterpart of the conformance test
+// Extended/DeletingOneRecordRetainsOthers, on a recordset you created and can
+// watch: Present adds a challenge value next to the existing values, and
+// CleanUp removes only that value. The recordset keeps its ID and exactly its
+// original values. Runs through the whole solver, as cert-manager calls it.
+//
+// Create the recordset first, e.g. TXT "keep-me" at
+// cert-manager-dns01-existing.<zone>. Without it the test warns and skips.
+// TEST_EXISTING_HOLD (e.g. 30s) pauses after Present, so you can look at it
+// with dig or in the console.
+func TestIntegrationExistingRecordRetained(t *testing.T) {
+	env := loadIntegrationEnv(t)
+	fqdn := existingRecordPrefix + "." + env.zone
+	ctx := testCtx(t)
+	api, z := env.api(ctx, t)
+
+	before, err := api.GetTXT(z.ID, fqdn)
+	if err != nil {
+		t.Fatal(env.creds.redact(err))
+	}
+	if before == nil || len(before.Records) == 0 {
+		t.Skipf("WARNING: TXT recordset %q not found; create it by hand with at least one value "+
+			"(e.g. \"keep-me\") to run this test. Nothing was changed.", fqdn)
+	}
+	if !strings.EqualFold(before.Status, "ACTIVE") {
+		t.Skipf("WARNING: TXT recordset %q is %s, not ACTIVE. Nothing was changed.", fqdn, before.Status)
+	}
+	original := txtValues(before.Records)
+	t.Logf("existing recordset %s (id %s) has %d value(s): %q", fqdn, before.ID, len(original), original)
+
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	key := "manual-test-" + hex.EncodeToString(b)
+	if slices.Contains(original, key) {
+		t.Fatalf("challenge value %q already exists; nothing was changed", key)
+	}
+
+	s := newIntegrationSolver(t, env)
+	ch := &v1alpha1.ChallengeRequest{
+		UID:               "manual-existing",
+		ResourceNamespace: integrationSecretNamespace,
+		ResolvedZone:      env.zone,
+		ResolvedFQDN:      fqdn,
+		Key:               key,
+		Config:            env.solverConfig(t),
+	}
+	// If the test stops half-way, remove only our value again.
+	t.Cleanup(func() {
+		if err := s.CleanUp(ch); err != nil {
+			t.Errorf("cleanup of %q failed, remove it by hand: %v", key, env.creds.redact(err))
+		}
+	})
+
+	// Present: our value is added, the existing ones stay.
+	if err := s.Present(ch); err != nil {
+		t.Fatal(env.creds.redact(err))
+	}
+	withKey := append(slices.Clone(original), key)
+	env.checkRecordSet(ctx, t, api, z.ID, fqdn, before.ID, withKey)
+	t.Logf("RESULT existing: after Present, served after %v: %q", env.waitServed(t, fqdn, withKey...), withKey)
+	t.Logf("check by hand: dig +short TXT %s @%s", fqdn, strings.TrimSuffix(env.nameserver, ":53"))
+	if hold, err := time.ParseDuration(os.Getenv("TEST_EXISTING_HOLD")); err == nil && hold > 0 {
+		t.Logf("holding %v (TEST_EXISTING_HOLD) ...", hold)
+		time.Sleep(hold)
+	}
+
+	// CleanUp: only our value is removed; the recordset and its values stay.
+	if err := s.CleanUp(ch); err != nil {
+		t.Fatal(env.creds.redact(err))
+	}
+	env.checkRecordSet(ctx, t, api, z.ID, fqdn, before.ID, original)
+	t.Logf("RESULT existing: after CleanUp, served after %v: %q (unchanged)", env.waitServed(t, fqdn, original...), original)
+}
+
+const (
+	integrationSecretNamespace = "integration"
+	integrationSecretName      = "otc-creds"
+)
+
+// newIntegrationSolver returns a solver that reads the test credentials from a
+// fake Kubernetes Secret, as the webhook does in production.
+func newIntegrationSolver(t *testing.T, env integrationEnv) *OpenTelekomCloudDNSProviderSolver {
+	t.Helper()
+	client := fake.NewClientset(secret(integrationSecretNamespace, integrationSecretName, map[string]string{
+		"accessKey": env.creds.accessKey, "secretKey": env.creds.secretKey,
+	}))
+	s := NewOpenTelekomCloudDNSProviderSolver(context.Background())
+	stop := make(chan struct{})
+	if err := s.initialize(client, stop); err != nil {
+		t.Fatal(err)
+	}
+	// Registered first, so it runs after the test's own cleanups.
+	t.Cleanup(func() { close(stop); s.cancel() })
+	return s
+}
+
+// solverConfig is the issuer config for the integration solver.
+func (e integrationEnv) solverConfig(t *testing.T) *extapi.JSON {
+	t.Helper()
+	cfg := e.cfg
+	cfg.AccessKeySecretRef = &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: integrationSecretName}, Key: "accessKey"}
+	cfg.SecretKeySecretRef = &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: integrationSecretName}, Key: "secretKey"}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &extapi.JSON{Raw: raw}
+}
+
+// checkRecordSet waits until fqdn is ACTIVE and checks that it is still the
+// recordset id with exactly the values want.
+func (e integrationEnv) checkRecordSet(ctx context.Context, t *testing.T, api dnsAPI, zoneID, fqdn, id string, want []string) {
+	t.Helper()
+	waitActive(ctx, t, api, zoneID, fqdn)
+	rs, err := api.GetTXT(zoneID, fqdn)
+	if err != nil {
+		t.Fatal(e.creds.redact(err))
+	}
+	if rs == nil {
+		t.Fatalf("recordset %s was deleted; it must stay", fqdn)
+	}
+	if rs.ID != id {
+		t.Errorf("recordset %s was recreated (id %s, was %s); it must be updated in place", fqdn, rs.ID, id)
+	}
+	got, want := txtValues(rs.Records), slices.Sorted(slices.Values(want))
+	if !slices.Equal(got, want) {
+		t.Fatalf("recordset %s has %q, want %q", fqdn, got, want)
+	}
+}
+
+// txtValues returns the unquoted, sorted values of a recordset.
+func txtValues(records []string) []string {
+	out := make([]string, len(records))
+	for i, r := range records {
+		out[i] = unquoteTXT(r)
+	}
+	slices.Sort(out)
+	return out
 }

@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
@@ -30,12 +31,20 @@ const (
 // reads the issuer's Secret and builds its own client, so issuers with
 // different credentials never share a client.
 type OpenTelekomCloudDNSProviderSolver struct {
-	// ctx is cancelled when the webhook stops. New operations are refused
-	// after that. Operations already running are not cancelled by it.
+	// ctx is the solver's lifetime, from the constructor. Once it is
+	// cancelled, the solver refuses new operations and cannot be initialized
+	// again. Operations already running are not cancelled by it.
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// mu guards the state set by Initialize. cert-manager's conformance suite
+	// initializes the same solver once per sub-suite and closes the previous
+	// stopCh in between, so a stop signal ends only that initialization.
+	mu        sync.RWMutex
 	k8sClient kubernetes.Interface
+	active    context.Context    // nil until initialized; cancelled when its stopCh closes
+	stop      context.CancelFunc // cancels active
+
 	newDNSAPI dnsAPIFactory
 
 	// locks serialises operations on the same TXT recordset (decision D1).
@@ -61,9 +70,10 @@ func (s *OpenTelekomCloudDNSProviderSolver) Name() string {
 	return solverReferenceName
 }
 
-// Initialize is called once when the webhook starts. It creates the
-// Kubernetes client used to read credential Secrets, and stops accepting new
-// operations when stopCh is closed.
+// Initialize is called when the webhook starts. It creates the Kubernetes
+// client used to read credential Secrets, and stops accepting new operations
+// when stopCh is closed. A later Initialize call (as the conformance suite
+// makes) starts accepting operations again.
 func (s *OpenTelekomCloudDNSProviderSolver) Initialize(kubeClientConfig *rest.Config, stopCh <-chan struct{}) error {
 	client, err := kubernetes.NewForConfig(kubeClientConfig)
 	if err != nil {
@@ -76,14 +86,21 @@ func (s *OpenTelekomCloudDNSProviderSolver) initialize(client kubernetes.Interfa
 	if err := s.ctx.Err(); err != nil {
 		return fmt.Errorf("initializing %s solver: %w", solverReferenceName, err)
 	}
-	s.k8sClient = client
+	active, stop := context.WithCancel(s.ctx)
+
+	s.mu.Lock()
+	if s.stop != nil {
+		s.stop() // ends the previous initialization's stop goroutine
+	}
+	s.k8sClient, s.active, s.stop = client, active, stop
+	s.mu.Unlock()
 
 	go func() {
 		select {
 		case <-stopCh:
 			klog.InfoS("stop signal received, refusing new challenge operations")
-			s.cancel()
-		case <-s.ctx.Done():
+			stop()
+		case <-active.Done():
 		}
 	}()
 
@@ -130,20 +147,24 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 		"action", action, "fqdn", ch.ResolvedFQDN, "zone", ch.ResolvedZone,
 		"namespace", ch.ResourceNamespace, "uid", ch.UID)
 
-	if s.ctx.Err() != nil {
-		err := fmt.Errorf("%s %s: webhook is shutting down", action, ch.ResolvedFQDN)
-		logger.Error(err, "challenge operation refused")
-		return err
-	}
-	if s.k8sClient == nil {
+	s.mu.RLock()
+	k8sClient, active := s.k8sClient, s.active
+	s.mu.RUnlock()
+
+	if active == nil {
 		err := fmt.Errorf("%s %s: solver is not initialized", action, ch.ResolvedFQDN)
 		logger.Error(err, "challenge operation refused")
 		return err
 	}
+	if active.Err() != nil {
+		err := fmt.Errorf("%s %s: webhook is shutting down", action, ch.ResolvedFQDN)
+		logger.Error(err, "challenge operation refused")
+		return err
+	}
 
-	// Detach from s.ctx so that stopping the webhook does not abort an
-	// operation half-way. The timeout still bounds it.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), operationTimeout)
+	// Detach from the stop signal so that stopping the webhook does not abort
+	// an operation half-way. The timeout still bounds it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(active), operationTimeout)
 	defer cancel()
 	ctx = klog.NewContext(ctx, logger)
 
@@ -156,7 +177,7 @@ func (s *OpenTelekomCloudDNSProviderSolver) run(ch *v1alpha1.ChallengeRequest, a
 		if err != nil {
 			return err
 		}
-		creds, err = loadCredentials(ctx, s.k8sClient, ch.ResourceNamespace, cfg)
+		creds, err = loadCredentials(ctx, k8sClient, ch.ResourceNamespace, cfg)
 		if err != nil {
 			return err
 		}
