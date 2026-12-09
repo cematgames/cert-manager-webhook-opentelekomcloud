@@ -3,7 +3,7 @@
 Evidence for the claims in the README and in [iam.md](iam.md). Runs use a disposable, delegated test zone and the
 dedicated webhook IAM user with the minimum policy only. Never production zones.
 
-How to run:
+How to run (set up the zone and user with [test/terraform](../test/terraform/README.md) first):
 
 ```bash
 export OS_ACCESS_KEY=… OS_SECRET_KEY=…        # the webhook IAM user, not an admin

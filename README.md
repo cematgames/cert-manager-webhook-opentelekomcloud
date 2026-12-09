@@ -264,7 +264,7 @@ Lint and test tools are installed at pinned versions into `_test/bin`. CI runs t
 ### Integration and conformance tests (real OTC)
 
 Both need a **disposable** public test zone and the AK/SK of the dedicated webhook IAM user (never an admin, never a
-production zone). See [docs/test-results.md](docs/test-results.md) for what they check and the recorded runs.
+production zone). [test/terraform](test/terraform) creates both and guides through the run. See [docs/test-results.md](docs/test-results.md) for what they check and the recorded runs.
 
 ```bash
 export OS_ACCESS_KEY=… OS_SECRET_KEY=…
