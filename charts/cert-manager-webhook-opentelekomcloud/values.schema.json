@@ -4,12 +4,6 @@
   "additionalProperties": false,
   "required": ["groupName", "secretAccess", "image", "replicaCount", "containerPort", "service", "pki"],
   "definitions": {
-    "intOrPercent": {
-      "oneOf": [
-        { "type": "integer", "minimum": 0 },
-        { "type": "string", "pattern": "^[0-9]+%$" }
-      ]
-    },
     "k8sName": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
     "secretName": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253 },
     "duration": { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" },
@@ -69,8 +63,7 @@
       }
     },
     "imagePullSecrets": { "$ref": "#/definitions/array" },
-    "replicaCount": { "type": "integer", "minimum": 1 },
-    "strategy": { "$ref": "#/definitions/object" },
+    "replicaCount": { "type": "integer", "const": 1, "description": "Must be 1: TXT writes are serialised only inside one pod (decision D1)." },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "podAnnotations": { "$ref": "#/definitions/object" },
@@ -98,15 +91,6 @@
       }
     },
     "resources": { "$ref": "#/definitions/object" },
-    "podDisruptionBudget": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "minAvailable": { "anyOf": [{ "$ref": "#/definitions/intOrPercent" }, { "type": "null" }] },
-        "maxUnavailable": { "anyOf": [{ "$ref": "#/definitions/intOrPercent" }, { "type": "null" }] }
-      }
-    },
     "topologySpreadConstraints": { "$ref": "#/definitions/array" },
     "nodeSelector": { "$ref": "#/definitions/object" },
     "tolerations": { "$ref": "#/definitions/array" },

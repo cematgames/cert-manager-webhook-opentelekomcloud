@@ -21,6 +21,8 @@ First release of the [cematgames](https://github.com/cematgames/cert-manager-web
 - Issuer config is validated strictly: unknown fields, regions other than `eu-de` / `eu-nl`, and missing
   `accessKeySecretRef` / `secretKeySecretRef` are rejected. `OS_DEBUG` was removed (use the chart's `debug`).
 - The container listens on port 8443 (Service port stays 443).
+- `replicaCount` must be 1 (the schema rejects other values), and the Deployment always uses the `Recreate` strategy.
+  The values `strategy` and `podDisruptionBudget` are removed. Two pods writing the same name lose TXT values.
 
 ### Fixed
 - Credentials of the first issuer were cached and reused for every later challenge (cross-issuer credential leak).
@@ -39,7 +41,7 @@ First release of the [cematgames](https://github.com/cematgames/cert-manager-web
 - Documentation: [architecture](docs/architecture.md), [security](docs/security.md), [operations](docs/operations.md),
   [OTC IAM policy](docs/iam.md), [test results](docs/test-results.md); README with ArgoCD, Gateway API and
   troubleshooting sections.
-- Chart: namespaced, name-scoped Secret RBAC; non-root, read-only, distroless image; PDB, topology spread,
+- Chart: namespaced, name-scoped Secret RBAC; non-root, read-only, distroless image; topology spread,
   priority class, resources, configurable CA/serving certificate durations, NOTES with a ClusterIssuer example.
 - CI (tests with `-race`, golangci-lint, govulncheck, helm lint, image build + Grype scan) and a tag-triggered release
   with a multi-arch image, SBOM, SLSA provenance and cosign signatures. Dependabot for Actions, base images and Go

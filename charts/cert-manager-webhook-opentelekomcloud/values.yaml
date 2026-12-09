@@ -46,18 +46,12 @@ image:
 # - name: my-registry-secret
 imagePullSecrets: []
 
-# Keep 1. OTC DNS has no optimistic locking, so replicas can overwrite each
-# other's TXT values; within one pod, operations on a name are serialised
-# (decision D1). More replicas are possible but not recommended.
+# Must be 1; the schema rejects any other value. OTC DNS has no optimistic
+# locking, and operations on a name are serialised only inside one pod
+# (decision D1). Two pods writing the same name lose TXT values. For the same
+# reason the Deployment uses the Recreate strategy, so old and new pod never
+# run at the same time.
 replicaCount: 1
-
-# RollingUpdate with maxUnavailable 0 keeps the webhook's API available during
-# a rollout. Old and new pod overlap for a few seconds.
-strategy:
-  type: RollingUpdate
-  rollingUpdate:
-    maxSurge: 1
-    maxUnavailable: 0
 
 nameOverride: ""
 fullnameOverride: ""
@@ -108,15 +102,6 @@ resources:
   limits:
     memory: 256Mi
 
-# Only useful with replicaCount > 1: with one replica, minAvailable 1 blocks
-# node drains.
-podDisruptionBudget:
-  enabled: false
-  # Set exactly one of minAvailable and maxUnavailable.
-  minAvailable: 1
-  maxUnavailable: null
-
-# When empty and replicaCount > 1, pods are spread across nodes (best effort).
 topologySpreadConstraints: []
 
 nodeSelector: {}

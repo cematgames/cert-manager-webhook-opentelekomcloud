@@ -300,7 +300,9 @@ func TestIntegrationWriteWhilePending(t *testing.T) {
 // shared lock (two replicas, or webhook + Terraform). Each worker adds its own
 // values; afterwards the test counts the values that are missing. "naive" is
 // one read and one write per value; "verified" is the production path
-// (converge: read-after-write verification and retries).
+// (converge: read-after-write verification and retries). Informational: both
+// lose values (a verified value can be overwritten later), which is why the
+// chart requires exactly one replica (decision D1).
 func TestIntegrationConcurrentProcesses(t *testing.T) {
 	env := loadIntegrationEnv(t)
 	const workers, values = 2, 8

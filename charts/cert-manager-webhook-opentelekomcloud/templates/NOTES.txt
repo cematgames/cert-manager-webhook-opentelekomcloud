@@ -36,8 +36,3 @@ spec:
 
    ClusterIssuers read Secrets from cert-manager's --cluster-resource-namespace
    (default cert-manager), which must match secretAccess.namespace.
-{{- if gt (int .Values.replicaCount) 1 }}
-
-WARNING: replicaCount is {{ .Values.replicaCount }}. OTC DNS has no optimistic locking, so replicas can
-overwrite each other's TXT values. 1 replica is recommended.
-{{- end }}

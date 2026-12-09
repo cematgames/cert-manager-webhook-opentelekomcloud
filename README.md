@@ -224,8 +224,8 @@ All values are in [values.yaml](charts/cert-manager-webhook-opentelekomcloud/val
 | `debug` | `false` | `true` adds `--v=4`: logs every OTC read, write and retry. Must be a boolean. |
 | `certManager.namespace`, `certManager.serviceAccountName` | `cert-manager`, `cert-manager` | The cert-manager that may call the webhook. |
 | `image.registry`, `image.repository`, `image.tag`, `image.digest` | GHCR, chart `appVersion` | Image reference; `digest` pins it. |
-| `replicaCount` | `1` | Keep 1 (OTC has no optimistic locking; see [security.md](docs/security.md#known-limitations)). |
-| `resources`, `priorityClassName`, `podDisruptionBudget`, `topologySpreadConstraints`, `nodeSelector`, `tolerations`, `affinity` | | Scheduling. |
+| `replicaCount` | `1` | Must be 1; the chart rejects other values. Two pods writing the same name lose TXT values (see [security.md](docs/security.md#known-limitations)). The Deployment uses `Recreate`, so old and new pod never overlap. |
+| `resources`, `priorityClassName`, `topologySpreadConstraints`, `nodeSelector`, `tolerations`, `affinity` | | Scheduling. |
 | `pki.caDuration`, `pki.servingCertificateDuration` | `43800h`, `8760h` | Lifetime of the webhook's own CA and serving certificate. |
 
 ## Troubleshooting
@@ -244,7 +244,7 @@ Start with the challenge (`kubectl describe challenge -n <ns> <name>`, field `Re
 | `OTC authentication or authorization failed` | Wrong AK/SK, the policy is not assigned on the region project, or a wrong `projectName`. See [docs/iam.md](docs/iam.md). |
 | `no public zone named <zone>` | cert-manager resolved a zone that is not a public zone in this OTC account (private zone, other account, missing delegation). Check `dig SOA <name>`. |
 | `found N public zones named …` / `found N TXT recordsets named …` | Duplicates in the account; the webhook refuses to guess. Remove the duplicate. |
-| `TXT recordset … is not in the intended state after 5 writes` | Another writer (a second replica, Terraform, the console) keeps changing the same name. Use one replica; don't manage `_acme-challenge` names elsewhere. |
+| `TXT recordset … is not in the intended state after 5 writes` | Another writer (Terraform, the console, a second webhook installation) keeps changing the same name. Don't manage `_acme-challenge` names elsewhere. |
 | `giving up on …: context deadline exceeded` | OTC did not finish within 25 s (slow API, recordset stuck in `PENDING_*`). cert-manager retries; check the OTC status page if it persists. |
 | `webhook is shutting down` | The pod is stopping. cert-manager retries on the new pod. |
 | `APIService … not available` / `the server is currently unable to handle the request` | The webhook pod is not ready, or the serving certificate / CA injection is broken. Check the pod, `kubectl get apiservice v1alpha1.<groupName>` and the chart's Certificates. |

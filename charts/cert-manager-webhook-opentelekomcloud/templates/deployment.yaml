@@ -7,10 +7,9 @@ metadata:
     {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  {{- with .Values.strategy }}
+  # Never two pods at once: the TXT lock is per pod (decision D1).
   strategy:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    type: Recreate
   selector:
     matchLabels:
       {{- include "cert-manager-webhook-opentelekomcloud.selectorLabels" . | nindent 6 }}
@@ -109,15 +108,7 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.topologySpreadConstraints }}
+      {{- with .Values.topologySpreadConstraints }}
       topologySpreadConstraints:
-        {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
-      {{- else if gt (int .Values.replicaCount) 1 }}
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              {{- include "cert-manager-webhook-opentelekomcloud.selectorLabels" . | nindent 14 }}
+        {{- toYaml . | nindent 8 }}
       {{- end }}

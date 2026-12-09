@@ -23,10 +23,10 @@ minor version and run `make test test-conformance`.
 3. Check the rollout: `kubectl -n cert-manager rollout status deploy/<release>`, then the `APIService`:
    `kubectl get apiservice v1alpha1.acme.opentelekomcloud.com` must be `Available=True`.
 
-The Deployment uses `RollingUpdate` with `maxUnavailable: 0`, so the API stays available during a rollout. Old and new
-pod overlap for a few seconds; the in-pod lock does not span both, which is an accepted, short window (see
-[architecture.md](architecture.md#concurrency-decision-d1)). An operation in flight on the old pod finishes within the
-25 s operation timeout, before the 30 s grace period ends.
+The Deployment uses the `Recreate` strategy: the old pod stops before the new one starts, because two pods writing the
+same name lose TXT values (see [architecture.md](architecture.md#concurrency-decision-d1)). The webhook's API is
+unavailable for a few seconds during a rollout; cert-manager retries challenges. An operation in flight on the old pod
+finishes within the 25 s operation timeout, before the 30 s grace period ends.
 
 > [!IMPORTANT]
 > Chart 0.4.0 changed the Deployment selector to `app.kubernetes.io/*` labels. A release installed from an older chart

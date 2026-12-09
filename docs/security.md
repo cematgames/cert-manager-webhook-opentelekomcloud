@@ -20,7 +20,7 @@
 | Webhook reading other Secrets in the cluster | Namespaced `Role` with `get` only, limited by `resourceNames` to `secretAccess.secretNames` in `secretAccess.namespace`. No `list`, no `watch`, no cluster-wide access. |
 | Wrong or malicious issuer config (host injection, typos) | Strict JSON (unknown fields rejected), region allowlist mapped to fixed IAM endpoints (no URL built from input, no endpoint override), required secret refs, TTL range. |
 | Webhook touching the wrong record or zone | Exact public-zone match; exact TXT recordset match; only the operation's own value is added or removed. |
-| Lost or stale TXT values from concurrent writers | Per-recordset lock in the pod, read-after-write verification, one replica (see [Known limitations](#known-limitations)). |
+| Lost or stale TXT values from concurrent writers | Per-recordset lock in the pod, exactly one replica enforced by the chart, `Recreate` rollouts (see [Known limitations](#known-limitations)). |
 | Hung OTC calls blocking cert-manager | 10 s per request, 25 s per operation, bounded retries. |
 | Compromised container | Distroless static image, non-root UID 65532, read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no privilege escalation, port 8443 (no `NET_BIND_SERVICE`). |
 | Tampered image or chart | Base images pinned by digest, GitHub Actions pinned by SHA. Releases are signed with cosign (keyless) and carry an SPDX SBOM and SLSA provenance; the released chart pins the image digest. CI runs govulncheck and a Grype image scan. |
@@ -51,13 +51,15 @@ Rotation: see [operations.md](operations.md#rotate-the-otc-access-key).
 - **IAM blast radius.** OTC DNS policies cannot be limited to one zone (no resource types or condition keys; to be
   confirmed, see [iam.md](iam.md)). The webhook's keys can change any record in any zone of the account. Mitigation:
   delegate `_acme-challenge` names with a CNAME into a zone in a separate account or project used only by the webhook.
-- **Concurrent writers (decision D1).** OTC has no optimistic locking on recordsets. Within one pod, operations on a
-  name are serialised. A second replica or another tool writing the same `_acme-challenge` name can still overwrite a
-  value between the webhook's read and write. Read-after-write verification narrows this window but cannot close it.
-  Keep `replicaCount: 1` and do not manage `_acme-challenge` names with other tools.
+- **Exactly one replica (decision D1).** OTC has no optimistic locking on recordsets. Operations on a name are
+  serialised only inside one pod. Two processes writing the same name lose values: measured 7 of 16 lost, with and
+  without read-after-write verification ([test-results.md](test-results.md)). The webhook therefore **requires**
+  `replicaCount: 1` (the chart rejects other values) and rolls out with `Recreate`. Running a second installation, or
+  managing `_acme-challenge` names with other tools (Terraform, the console), is unsupported.
 - **One Secret namespace (decision D5).** The webhook can read Secrets only in `secretAccess.namespace`. Namespaced
   `Issuer`s in other namespaces are not supported; use a `ClusterIssuer`, or an `Issuer` in that namespace.
-- **No HA.** With one replica, a restart or node drain delays challenges until the pod is back. cert-manager retries.
+- **No HA.** With one replica, a restart, node drain or upgrade delays challenges until the pod is back (a few seconds
+  without the API). cert-manager retries.
 - **Endpoint discovery.** The DNS endpoint comes from the IAM service catalog of the configured region. OTC serves
   public zones from `eu-de` only, so `eu-nl` may not work for public zones (to be confirmed by the integration tests).
 - **Not yet proven against OTC.** Integration and strict conformance tests exist but have not been run against a real

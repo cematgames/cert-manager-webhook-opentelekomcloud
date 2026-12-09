@@ -14,7 +14,7 @@ Ingresses: cert-manager does all of that and calls the webhook for each DNS-01 c
 | Credentials | [pkg/dns/credentials.go](../pkg/dns/credentials.go) | Reads the AK/SK from the issuer's Secret for each operation. Redacts them from errors and logs. |
 | OTC adapter | [pkg/dns/otc.go](../pkg/dns/otc.go) | The `dnsAPI` interface and its implementation with the `gophertelekomcloud` SDK: exact zone and recordset matching, error classes, HTTP timeouts. |
 | Record lifecycle | [pkg/dns/records.go](../pkg/dns/records.go) | The TXT value change, per-recordset lock, read-after-write verification and retries. |
-| Helm chart | [charts/](../charts/cert-manager-webhook-opentelekomcloud) | Deployment, Service, `APIService`, RBAC, the serving certificate (chart-local CA through cert-manager), optional PDB. |
+| Helm chart | [charts/](../charts/cert-manager-webhook-opentelekomcloud) | Deployment, Service, `APIService`, RBAC, the serving certificate (chart-local CA through cert-manager). Exactly one replica, `Recreate` strategy. |
 
 ## Request flow
 
@@ -73,11 +73,14 @@ whichever comes first.
 - **Inside one pod:** operations on the same recordset are serialised by a per-(zone, name) lock (`keyedMutex`), so
   two challenges for the same name never overwrite each other.
 - **Across processes** (a second replica, Terraform, the console): the race cannot be removed without optimistic
-  locking in the OTC API. Read-after-write verification detects a lost write and writes again, which narrows the
-  window but does not close it. Therefore the chart defaults to `replicaCount: 1`, and other tools should not manage
-  `_acme-challenge` names in the same zone. `make test-integration` measures lost updates between two real processes
-  (see [test-results.md](test-results.md)).
-- A Kubernetes `Lease` for multi-replica HA is out of scope. With one replica, a restarting pod delays challenges;
+  locking in the OTC API. Read-after-write verification does not help here: a value that was verified can still be
+  overwritten by the other process's next write. `make test-integration` measured 7 of 16 values lost with two
+  processes, with and without verification (see [test-results.md](test-results.md)). The webhook therefore
+  **requires one process**: the chart only accepts `replicaCount: 1` and uses the `Recreate` strategy, so old and new
+  pod never run at the same time. Other tools must not manage `_acme-challenge` names in the same zone.
+- Verification still catches a write that OTC accepted but did not apply, and an external change between read and
+  write, and then writes again.
+- A Kubernetes `Lease` for multi-replica HA is out of scope. With one replica, a restart or upgrade delays challenges;
   cert-manager retries them.
 
 ## Timeouts and shutdown
