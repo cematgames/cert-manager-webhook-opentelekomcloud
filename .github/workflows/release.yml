@@ -1,0 +1,224 @@
+name: Release
+
+# Push a tag vX.Y.Z that matches Chart.yaml (version X.Y.Z, appVersion vX.Y.Z)
+# to publish:
+#   - the multi-arch image to ghcr.io/<owner>/cert-manager-webhook-opentelekomcloud
+#     with an SPDX SBOM, SLSA build provenance and a cosign keyless signature;
+#   - the Helm chart as an OCI artifact to oci://ghcr.io/<owner>/charts, with the
+#     image digest pinned in its values, signed with cosign;
+#   - a GitHub release with the SBOM attached.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/cert-manager-webhook-opentelekomcloud
+  CHART_REGISTRY: oci://ghcr.io/${{ github.repository_owner }}/charts
+  CHART_DIR: charts/cert-manager-webhook-opentelekomcloud
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Image (build, scan, push, sign)
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # cosign keyless signing, provenance
+      attestations: write # build provenance attestation
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches Chart.yaml
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(awk '/^version:/ {print $2}' "$CHART_DIR/Chart.yaml")"
+          app_version="$(awk '/^appVersion:/ {gsub(/"/, "", $2); print $2}' "$CHART_DIR/Chart.yaml")"
+          if [ "$TAG" != "v$version" ] || [ "$TAG" != "$app_version" ]; then
+            echo "::error::tag $TAG does not match Chart.yaml version $version / appVersion $app_version"
+            exit 1
+          fi
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Scan before anything is pushed: a failing scan publishes nothing.
+      - name: Build for scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: scan:${{ github.ref_name }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan image (Grype)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: scan:${{ github.ref_name }}
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
+
+      - id: push
+        name: Build and push (linux/amd64, linux/arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+
+      - name: Generate SBOM (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image and attach the SBOM (cosign keyless)
+        env:
+          REF: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.spdx.json
+          if-no-files-found: error
+
+  chart:
+    name: Chart (package, push, sign)
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # cosign keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.17.3
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # The released chart pulls the image by the digest that was just signed.
+      - name: Pin the image digest in the chart
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          grep -q '^  digest: ""$' "$CHART_DIR/values.yaml"
+          sed -i "s|^  digest: \"\"$|  digest: \"$DIGEST\"|" "$CHART_DIR/values.yaml"
+          grep -q "^  digest: \"$DIGEST\"$" "$CHART_DIR/values.yaml"
+
+      - name: Package, push and sign
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm lint "$CHART_DIR"
+          helm package "$CHART_DIR" --destination _out
+          echo "$GH_TOKEN" | helm registry login "$REGISTRY" --username "$GH_ACTOR" --password-stdin
+          helm push _out/*.tgz "$CHART_REGISTRY" 2>&1 | tee push.log
+          digest="$(awk '/^Digest:/ {print $2}' push.log)"
+          test -n "$digest"
+          chart_ref="${CHART_REGISTRY#oci://}/cert-manager-webhook-opentelekomcloud@$digest"
+          echo "$GH_TOKEN" | cosign login "$REGISTRY" --username "$GH_ACTOR" --password-stdin
+          cosign sign --yes "$chart_ref"
+
+  github-release:
+    name: GitHub release
+    needs: [image, chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          {
+            echo "Image: \`$IMAGE_NAME:$TAG\` (\`$DIGEST\`)"
+            echo
+            echo "Chart: \`helm install … $CHART_REGISTRY/cert-manager-webhook-opentelekomcloud --version ${TAG#v}\`"
+            echo
+            echo "Verify: \`cosign verify $IMAGE_NAME@$DIGEST --certificate-identity-regexp '^https://github.com/${{ github.repository }}/' --certificate-oidc-issuer https://token.actions.githubusercontent.com\`"
+            echo
+            echo "See CHANGELOG.md for the changes."
+          } > notes.md
+          gh release create "$TAG" sbom.spdx.json --title "$TAG" --notes-file notes.md --verify-tag

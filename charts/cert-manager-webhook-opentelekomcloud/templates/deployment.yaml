@@ -4,87 +4,111 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Never two pods at once: the TXT lock is per pod (decision D1).
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
-      app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-      release: {{ .Release.Name }}
+      {{- include "cert-manager-webhook-opentelekomcloud.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-        release: {{ .Release.Name }}
+        {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
+      # The webhook calls the Kubernetes API (Secrets, delegated authn/authz).
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.podSecurityContext }}
       securityContext:
-{{ toYaml . | indent 8 }}
+        {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ include "cert-manager-webhook-opentelekomcloud.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
+            - --secure-port={{ .Values.containerPort }}
             - --tls-cert-file=/tls/tls.crt
             - --tls-private-key-file=/tls/tls.key
-            {{- if eq .Values.debug true }}
+            {{- if .Values.debug }}
             - --v=4
             {{- end }}
           env:
             - name: GROUP_NAME
               value: {{ .Values.groupName | quote }}
-            - name: OS_DEBUG
-              value: {{ .Values.debug | quote }}
             {{- with .Values.opentelekomcloud.projectName }}
             - name: OS_PROJECT_NAME
               value: {{ . | quote }}
             {{- end }}
           ports:
             - name: https
-              containerPort: 443
+              containerPort: {{ .Values.containerPort }}
               protocol: TCP
           livenessProbe:
             httpGet:
               scheme: HTTPS
-              path: /healthz
+              path: /livez
               port: https
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # /readyz includes the solver's Initialize (a post-start hook).
           readinessProbe:
             httpGet:
               scheme: HTTPS
-              path: /healthz
+              path: /readyz
               port: https
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
           volumeMounts:
             - name: certs
               mountPath: /tls
               readOnly: true
           {{- with .Values.containerSecurityContext }}
           securityContext:
-{{ toYaml . | indent 12 }}
+            {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with .Values.resources }}
           resources:
-{{ toYaml .Values.resources | indent 12 }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
       volumes:
         - name: certs
           secret:
             secretName: {{ include "cert-manager-webhook-opentelekomcloud.servingCertificate" . }}
-    {{- with .Values.nodeSelector }}
+      {{- with .Values.nodeSelector }}
       nodeSelector:
-{{ toYaml . | indent 8 }}
-    {{- end }}
-    {{- with .Values.affinity }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
       affinity:
-{{ toYaml . | indent 8 }}
-    {{- end }}
-    {{- with .Values.tolerations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
       tolerations:
-{{ toYaml . | indent 8 }}
-    {{- end }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

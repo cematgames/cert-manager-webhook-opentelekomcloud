@@ -1,0 +1,13 @@
+# Terraform working files and state: the state lists the test zone and IAM user.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+
+# Local settings and credentials.
+*.tfvars
+!terraform.tfvars.example
+.env
+
+.terraform.lock.hcl

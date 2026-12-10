@@ -12,7 +12,7 @@
 # 2. Create a KinD cluster
 if kind get clusters | grep -q "cmw"; then
 echo "A Kubernetes cluster with the name 'cmw' already exists."
-mkdir ~/.kube && kind --name cmw export kubeconfig >> ~/.kube/config
+mkdir -p ~/.kube && kind --name cmw export kubeconfig >> ~/.kube/config
 chmod 600 ~/.kube/config
 kubectl config use-context kind-cmw
 else
@@ -54,7 +54,7 @@ kind create cluster --name=cmw --config .devcontainer/cluster.yaml
 #     help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
 # EOF
 
-mkdir ~/.kube && kind --name cmw export kubeconfig >> ~/.kube/config
+mkdir -p ~/.kube && kind --name cmw export kubeconfig >> ~/.kube/config
 chmod 600 ~/.kube/config
 kubectl config use-context kind-cmw
 
@@ -71,8 +71,7 @@ else
     cert-manager jetstack/cert-manager \
       --namespace cert-manager \
       --create-namespace \
-      --version v1.18.2 \
-      --set installCRDs=true \
-      --create-namespace
+      --version v1.21.2 \
+      --set crds.enabled=true
 fi
 

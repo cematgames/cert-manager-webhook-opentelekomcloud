@@ -1,0 +1,8 @@
+# Only the Go sources are needed in the build context. This also keeps
+# local files (e.g. testdata/opentelekomcloud/*.generated.yaml) out of it.
+*
+!go.mod
+!go.sum
+!main.go
+!pkg/
+**/*_test.go

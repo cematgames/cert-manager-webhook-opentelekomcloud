@@ -46,3 +46,40 @@ Create chart name and version as used by the chart label.
 {{- define "cert-manager-webhook-opentelekomcloud.servingCertificate" -}}
 {{ printf "%s-webhook-tls" (include "cert-manager-webhook-opentelekomcloud.fullname" .) }}
 {{- end -}}
+
+{{/*
+Selector labels. They must not change between releases: a Deployment's
+selector is immutable.
+*/}}
+{{- define "cert-manager-webhook-opentelekomcloud.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{/*
+Common labels.
+*/}}
+{{- define "cert-manager-webhook-opentelekomcloud.labels" -}}
+helm.sh/chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
+{{ include "cert-manager-webhook-opentelekomcloud.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/component: webhook
+app.kubernetes.io/part-of: cert-manager
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{/*
+Image reference: [registry/]repository:tag[@digest]. The tag defaults to the
+chart's appVersion.
+*/}}
+{{- define "cert-manager-webhook-opentelekomcloud.image" -}}
+{{- $repository := .Values.image.repository -}}
+{{- with .Values.image.registry -}}
+{{- $repository = printf "%s/%s" . $repository -}}
+{{- end -}}
+{{- $ref := printf "%s:%s" $repository (toString (default .Chart.AppVersion .Values.image.tag)) -}}
+{{- with .Values.image.digest -}}
+{{- $ref = printf "%s@%s" $ref . -}}
+{{- end -}}
+{{- $ref -}}
+{{- end -}}

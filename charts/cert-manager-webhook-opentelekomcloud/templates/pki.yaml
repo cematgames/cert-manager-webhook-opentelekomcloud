@@ -7,10 +7,7 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.selfSignedIssuer" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   selfSigned: {}
 
@@ -23,13 +20,10 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.rootCACertificate" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   secretName: {{ include "cert-manager-webhook-opentelekomcloud.rootCACertificate" . }}
-  duration: 43800h # 5y
+  duration: {{ .Values.pki.caDuration }}
   issuerRef:
     name: {{ include "cert-manager-webhook-opentelekomcloud.selfSignedIssuer" . }}
   commonName: "ca.cert-manager-webhook-opentelekomcloud.cert-manager"
@@ -44,10 +38,7 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.rootCAIssuer" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   ca:
     secretName: {{ include "cert-manager-webhook-opentelekomcloud.rootCACertificate" . }}
@@ -61,13 +52,10 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.servingCertificate" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   secretName: {{ include "cert-manager-webhook-opentelekomcloud.servingCertificate" . }}
-  duration: 8760h # 1y
+  duration: {{ .Values.pki.servingCertificateDuration }}
   issuerRef:
     name: {{ include "cert-manager-webhook-opentelekomcloud.rootCAIssuer" . }}
   dnsNames:

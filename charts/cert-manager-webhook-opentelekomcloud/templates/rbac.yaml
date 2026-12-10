@@ -4,10 +4,7 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 ---
 # Grant the webhook permission to read the ConfigMap containing the Kubernetes
 # apiserver's requestheader-ca-certificate.
@@ -18,10 +15,7 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:webhook-authentication-reader
   namespace: kube-system
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -39,10 +33,7 @@ kind: ClusterRoleBinding
 metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:auth-delegator
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -53,19 +44,36 @@ subjects:
     name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
     namespace: {{ .Release.Namespace }}
 ---
-# apiserver gets the secret-reader role to read cluster-wide secrets
+# The webhook reads the OTC credentials of each challenge from the Secrets
+# that issuers reference. It may only `get` the listed Secrets, in one
+# namespace (decision D5). It cannot list or watch Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: Role
 metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:secret-reader
+  namespace: {{ .Values.secretAccess.namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    resourceNames:
+      {{- toYaml .Values.secretAccess.secretNames | nindent 6 }}
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:secret-reader
+  namespace: {{ .Values.secretAccess.namespace | quote }}
+  labels:
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:secret-reader
 subjects:
   - apiGroup: ""
@@ -73,35 +81,13 @@ subjects:
     name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
     namespace: {{ .Release.Namespace }}
 ---
-# Grant webhook permission to get secrets
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:secret-reader
-  labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
-rules:
-  - apiGroups:
-      - ""
-    resources:
-      - secrets
-    verbs:
-      - 'get'
-      - 'list'
----
 # Grant cert-manager permission to validate using our apiserver
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:domain-solver
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 rules:
   - apiGroups:
       - {{ .Values.groupName }}
@@ -115,10 +101,7 @@ kind: ClusterRoleBinding
 metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}:domain-solver
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole

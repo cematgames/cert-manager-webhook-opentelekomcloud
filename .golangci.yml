@@ -1,0 +1,36 @@
+version: "2"
+
+run:
+  build-tags:
+    - conformance
+    - integration
+
+linters:
+  exclusions:
+    rules:
+      # Tests use fake access/secret keys on purpose.
+      - path: _test\.go
+        linters: [gosec]
+        text: G101
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - gosec
+    - ineffassign
+    - revive
+    - staticcheck
+    - unused
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/cematgames/cert-manager-webhook-opentelekomcloud
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

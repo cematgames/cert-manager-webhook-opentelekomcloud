@@ -4,10 +4,7 @@ metadata:
   name: {{ include "cert-manager-webhook-opentelekomcloud.fullname" . }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    chart: {{ include "cert-manager-webhook-opentelekomcloud.chart" . }}
-    release: {{ .Release.Name }}
-    heritage: {{ .Release.Service }}
+    {{- include "cert-manager-webhook-opentelekomcloud.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
   ports:
@@ -16,5 +13,4 @@ spec:
       protocol: TCP
       name: https
   selector:
-    app: {{ include "cert-manager-webhook-opentelekomcloud.name" . }}
-    release: {{ .Release.Name }}
+    {{- include "cert-manager-webhook-opentelekomcloud.selectorLabels" . | nindent 4 }}

@@ -1,0 +1,28 @@
+version: 2
+updates:
+  # Go modules: security updates only (enable "Dependabot security updates" in
+  # the repository settings). Version updates are off: update a module only for
+  # a CVE or a needed fix, and keep cert-manager's API in line with the cluster.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  # GitHub Actions are pinned by commit SHA; Dependabot updates SHA and comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images in the Dockerfile are pinned by digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]

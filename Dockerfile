@@ -1,24 +1,35 @@
-FROM golang:1.26-alpine3.24 AS build_deps
+# syntax=docker/dockerfile:1
 
-RUN apk add --no-cache git
+# Base images are pinned by digest, directly in the FROM lines so that
+# Dependabot can update them. Keep the Go version in line with the toolchain
+# directive in go.mod.
+
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 
 WORKDIR /workspace
+ENV CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN=local
 
-COPY go.mod .
-COPY go.sum .
-
+COPY go.mod go.sum ./
 RUN go mod download
 
-FROM build_deps AS build
+COPY main.go ./
+COPY pkg/ pkg/
 
-COPY . .
+ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
+# -trimpath and -buildvcs=false keep local paths and VCS state out of the
+# binary, so the same source and VERSION give the same binary.
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
+      -ldflags "-s -w -X main.version=${VERSION}" -o /out/webhook .
 
-RUN CGO_ENABLED=0 go build -o webhook -ldflags '-w -extldflags "-static"' .
+# distroless/static: no shell, no package manager, CA certificates included.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
-FROM alpine:3.24
+COPY --from=build /out/webhook /webhook
 
-RUN apk add --no-cache ca-certificates
+# nonroot (65532). The webhook listens on 8443, so it needs no capabilities.
+USER 65532:65532
+EXPOSE 8443
 
-COPY --from=build /workspace/webhook /usr/local/bin/webhook
-
-ENTRYPOINT ["webhook"]
+ENTRYPOINT ["/webhook"]
