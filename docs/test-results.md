@@ -21,7 +21,7 @@ webhook is tested, not the deployment. Strict conformance covers two values on o
 
 | Date | Commit | Region | Integration | Conformance (strict) | Notes |
 |---|---|---|---|---|---|
-| — | — | — | not run yet | not run yet | |
+| 2026-12-09 | `880fdfc` + solver re-initialize fix | `eu-de` | pass | pass (`Basic`, `Extended/DeletingOneRecordRetainsOthers`) | 2 processes lose 7 of 16 values, with and without verification → exactly 1 replica required. Manual existing-record test passed. |
 
 ## Open questions answered by the runs
 
@@ -34,6 +34,8 @@ webhook is tested, not the deployment. Strict conformance covers two values on o
 | How long `PENDING_*` lasts; time until OTC's nameservers serve a change | `TestIntegrationLifecycle` | `PENDING_CREATE` → `ACTIVE` in ~0.3 s. `ns1` serves a create after ~2 s, an update and a delete after ~6 s. |
 | Lost updates with 2 concurrent processes, naive vs. verified | `TestIntegrationConcurrentProcesses` | 7 of 16 lost in both modes. Verification does not prevent cross-process loss, so the chart requires exactly 1 replica. |
 | Delete works without the CES actions | `TestIntegrationLifecycle` (last value → delete) | Yes. |
-| `GET /v3/projects?name=` allowed for the DNS-only user | any test, with `OS_PROJECT_NAME` set | — |
-| Can a custom policy be limited to one zone (`Resource`)? | manual: policy variant + console | — |
-| Public and private zone with the same name: does `type=public` isolate them? | manual: private zone of the same name | — |
+| `GET /v3/projects?name=` allowed for the DNS-only user | any test, with `OS_PROJECT_NAME` set | Not tested. |
+| Can a custom policy be limited to one zone (`Resource`)? | manual: policy variant + console | Not tested. |
+| Public and private zone with the same name: does `type=public` isolate them? | manual: private zone of the same name | Not tested. |
+| Does `eu-nl` work for public zones? | any test, with `OS_REGION=eu-nl` | Not tested; `eu-de` only. |
+| Are values on an existing, hand-made recordset kept? | `TestIntegrationExistingRecordRetained` (manual, needs `cert-manager-dns01-existing.<zone>`) | Yes: same recordset ID, original values unchanged after Present and CleanUp. |

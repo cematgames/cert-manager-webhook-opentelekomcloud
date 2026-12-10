@@ -20,8 +20,8 @@ More: [architecture](docs/architecture.md) · [security](docs/security.md) · [O
 [operations](docs/operations.md) · [test results](docs/test-results.md) · [changelog](CHANGELOG.md)
 
 > [!WARNING]
-> No release has been published yet, and the integration and conformance tests have not been run against a real OTC
-> account yet ([test results](docs/test-results.md)). Releases are built from a `vX.Y.Z` tag by
+> No release has been published yet. The integration and strict conformance tests pass against a real OTC account
+> (tested on `eu-de` only; see [test results](docs/test-results.md)). Releases are built from a `vX.Y.Z` tag by
 > [release.yml](.github/workflows/release.yml): the image goes to `ghcr.io/cematgames/cert-manager-webhook-opentelekomcloud`
 > and the chart to `oci://ghcr.io/cematgames/charts`. Until then, build and push your own with
 > `make docker-push helm-push REGISTRY=<host> REGISTRY_NAMESPACE=<namespace>`.
@@ -143,7 +143,7 @@ namespace and may read Secrets in that one namespace only.
 |---|---|---|---|
 | `accessKeySecretRef` | yes | | `name` and `key` of the Secret entry holding the access key. The Secret must be listed in the chart's `secretAccess.secretNames`. |
 | `secretKeySecretRef` | yes | | Same for the secret key. |
-| `region` | no | `eu-de` | OTC region of the credentials: `eu-de` or `eu-nl`. |
+| `region` | no | `eu-de` | OTC region of the credentials: `eu-de` or `eu-nl`. Tested on `eu-de` only. |
 | `projectName` | no | chart's `opentelekomcloud.projectName` | OTC project to scope the credentials to (e.g. `eu-de_myproject`). |
 | `ttl` | no | `300` | TTL in seconds (1–86400) of TXT recordsets the webhook creates. An existing recordset keeps its TTL. |
 

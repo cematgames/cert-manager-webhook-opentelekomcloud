@@ -4,8 +4,8 @@ The webhook authenticates with the access key (AK) and secret key (SK) of an OTC
 programmatic user** with only the DNS permissions below. Never reuse personal or broad credentials.
 
 > [!NOTE]
-> Items marked *(to verify)* are documented by OTC but not yet confirmed against a live account. They are checked by
-> `make test-integration` and `make test-conformance`; see [test-results.md](test-results.md).
+> The policy was tested on `eu-de` with `make test-integration` and `make test-conformance`
+> ([test-results.md](test-results.md)). Items still marked *(to verify)* are documented by OTC but were not tested.
 
 ## Minimum policy
 
@@ -44,8 +44,8 @@ What the webhook calls with it:
 `dns:zone:get` and `dns:recordset:get` are not called today; they are kept so that the policy matches OTC's read
 actions and future lookups by ID work.
 
-- OTC lists Cloud Eye (CES) actions as dependencies of `dns:recordset:delete`. Deleting a TXT recordset is expected to
-  work without them *(to verify)*.
+- OTC lists Cloud Eye (CES) actions as dependencies of `dns:recordset:delete`. Deleting a TXT recordset works without
+  them (tested).
 - With `projectName` set, the SDK also calls `GET /v3/projects?name=…`. IAM lists no action for it; it is expected to
   be allowed for any authenticated user *(to verify)*.
 

@@ -9,7 +9,7 @@ Upgrade and maintenance of the webhook. For installation see the [README](../REA
 |---|---|---|
 | Kubernetes | ≥ 1.32 | The conformance suite uses envtest 1.35. Target: OTC CCE. |
 | cert-manager | ≥ 1.20 | The webhook is built against cert-manager v1.21 libraries. The chart never installs cert-manager. |
-| OTC regions | `eu-de`, `eu-nl` | Public zones are served by `eu-de`; see [security.md](security.md#known-limitations). |
+| OTC regions | `eu-de`, `eu-nl` | Tested on `eu-de` only. See [security.md](security.md#known-limitations). |
 
 The webhook API (`webhook.acme.cert-manager.io/v1alpha1` `ChallengePayload`) has been stable across cert-manager
 releases. When cert-manager changes it, update `github.com/cert-manager/cert-manager` in `go.mod` to the cluster's

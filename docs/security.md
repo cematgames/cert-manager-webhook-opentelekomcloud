@@ -61,9 +61,9 @@ Rotation: see [operations.md](operations.md#rotate-the-otc-access-key).
 - **No HA.** With one replica, a restart, node drain or upgrade delays challenges until the pod is back (a few seconds
   without the API). cert-manager retries.
 - **Endpoint discovery.** The DNS endpoint comes from the IAM service catalog of the configured region. OTC serves
-  public zones from `eu-de` only, so `eu-nl` may not work for public zones (to be confirmed by the integration tests).
-- **Not yet proven against OTC.** Integration and strict conformance tests exist but have not been run against a real
-  account yet; see [test-results.md](test-results.md). Do not consider the webhook production-ready before they pass.
+  public zones from `eu-de` only, so `eu-nl` may not work for public zones.
+- **Tested on `eu-de` only.** The integration and strict conformance tests pass against a real OTC account in
+  `eu-de` ([test-results.md](test-results.md)).
 - **Access keys do not expire** in OTC. Rotate them yourself.
 
 ## Reporting a vulnerability
