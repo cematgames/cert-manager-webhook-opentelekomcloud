@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
   # The release workflow runs CI first.
   workflow_call:
 

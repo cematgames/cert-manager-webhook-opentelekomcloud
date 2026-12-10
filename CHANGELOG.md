@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/);
 the chart `version` and the image tag / chart `appVersion` are released together (`X.Y.Z` / `vX.Y.Z`).
 
-## v0.4.0 — unreleased
+## v0.4.0 — 2026-12-10
 
 First release of the [cematgames](https://github.com/cematgames/cert-manager-webhook-opentelekomcloud) fork of
 [akyriako/cert-manager-webhook-opentelekomcloud](https://github.com/akyriako/cert-manager-webhook-opentelekomcloud).

@@ -21,7 +21,7 @@ webhook is tested, not the deployment. Strict conformance covers two values on o
 
 | Date | Commit | Region | Integration | Conformance (strict) | Notes |
 |---|---|---|---|---|---|
-| 2026-12-09 | `880fdfc` + solver re-initialize fix | `eu-de` | pass | pass (`Basic`, `Extended/DeletingOneRecordRetainsOthers`) | 2 processes lose 7 of 16 values, with and without verification → exactly 1 replica required. Manual existing-record test passed. |
+| 2026-12-09 | `c9f4116` | `eu-de` | pass | pass (`Basic`, `Extended/DeletingOneRecordRetainsOthers`) | 2 processes lose 7 of 16 values, with and without verification → exactly 1 replica required. Manual existing-record test passed. |
 
 ## Open questions answered by the runs
 
